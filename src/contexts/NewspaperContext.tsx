@@ -120,6 +120,7 @@ interface NewspaperContextValue {
   claimAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
   loginWithStaffCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  refreshAdminAuthStatus: () => Promise<void>;
   changeStaffPassword: (
     currentPassword: string,
     newPassword: string
@@ -1173,36 +1174,23 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshLiveNews, syncServerStoreIntoState]);
 
-  // Query admin auth status ONLY when the stealth route / portal is opened
-  useEffect(() => {
-    if (activeView !== 'admin_login' && !isSecretLoginRoute()) return;
-    let active = true;
-    fetch('/api/admin/auth-status')
-      .then((r) =>
-        safeReadJsonResponse<{ envConfigured?: boolean; claimed?: boolean; usernameRequired?: boolean }>(r)
-      )
-      .then((parsed) => {
-        if (!active) return;
-        if (parsed.ok && parsed.isJson && parsed.data && typeof parsed.data.envConfigured === 'boolean') {
-          setAdminAuthStatus({
-            checked: true,
-            apiAvailable: true,
-            envConfigured: Boolean(parsed.data.envConfigured),
-            claimed: Boolean(parsed.data.claimed),
-            usernameRequired: Boolean(parsed.data.usernameRequired),
-          });
-        } else {
-          setAdminAuthStatus({
-            checked: true,
-            apiAvailable: false,
-            envConfigured: false,
-            claimed: false,
-            usernameRequired: false,
-          });
-        }
-      })
-      .catch(() => {
-        if (!active) return;
+  const refreshAdminAuthStatus = useCallback(async () => {
+    try {
+      const r = await fetch('/api/admin/auth-status');
+      const parsed = await safeReadJsonResponse<{
+        envConfigured?: boolean;
+        claimed?: boolean;
+        usernameRequired?: boolean;
+      }>(r);
+      if (parsed.ok && parsed.isJson && parsed.data && typeof parsed.data.envConfigured === 'boolean') {
+        setAdminAuthStatus({
+          checked: true,
+          apiAvailable: true,
+          envConfigured: Boolean(parsed.data.envConfigured),
+          claimed: Boolean(parsed.data.claimed),
+          usernameRequired: Boolean(parsed.data.usernameRequired),
+        });
+      } else {
         setAdminAuthStatus({
           checked: true,
           apiAvailable: false,
@@ -1210,11 +1198,23 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           claimed: false,
           usernameRequired: false,
         });
+      }
+    } catch {
+      setAdminAuthStatus({
+        checked: true,
+        apiAvailable: false,
+        envConfigured: false,
+        claimed: false,
+        usernameRequired: false,
       });
-    return () => {
-      active = false;
-    };
-  }, [activeView, isSecretLoginRoute]);
+    }
+  }, []);
+
+  // Query admin auth status ONLY when the stealth route / portal is opened
+  useEffect(() => {
+    if (activeView !== 'admin_login' && !isSecretLoginRoute()) return;
+    void refreshAdminAuthStatus();
+  }, [activeView, isSecretLoginRoute, refreshAdminAuthStatus]);
 
   // Configurable Live Wire Polling Interval
   useEffect(() => {
@@ -1828,11 +1828,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           account?: StaffAccount;
         }>(resp);
         if (!parsed.isJson) {
+          setAdminAuthStatus((prev) => ({ ...prev, checked: true, apiAvailable: false }));
           return {
             ok: false,
-            error: `CMS backend endpoint (/api/auth/login) did not return JSON on this domain (HTTP ${parsed.status}). Make sure the Node server is running or continue with Google sign-in below.`,
+            error: `CMS backend endpoint (/api/auth/login) did not return JSON on this domain (HTTP ${parsed.status}). Make sure the full-stack Node server (npm start) is running on this host.`,
           };
         }
+        setAdminAuthStatus((prev) => ({ ...prev, checked: true, apiAvailable: true }));
         const data = parsed.data || {};
         if (!parsed.ok || !data.token) {
           return { ok: false, error: data.error || 'Authentication failed.' };
@@ -1998,8 +2000,16 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       }
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.';
-      return { ok: false, error: msg };
+      const code = (err as { code?: string } | null)?.code || '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (code === 'auth/unauthorized-domain' || rawMsg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        return {
+          ok: false,
+          error: `Domain "${host}" is not allowlisted for Google Sign-In yet. Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains (or sign in via the Development App URL with your username & passcode).`,
+        };
+      }
+      return { ok: false, error: rawMsg || 'Google sign-in was cancelled or blocked.' };
     }
   }, [pushToast]);
 
@@ -3795,6 +3805,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     claimAdminPasscode,
     loginWithStaffCredentials,
     signInWithGoogle,
+    refreshAdminAuthStatus,
     changeStaffPassword,
     signOut,
     activeView,

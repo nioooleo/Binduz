@@ -25,6 +25,7 @@ export function AdminLoginView() {
     loginUnified,
     claimAdminPasscode,
     signInWithGoogle,
+    refreshAdminAuthStatus,
     signOut,
     setActiveView,
     goHome,
@@ -256,8 +257,24 @@ export function AdminLoginView() {
                 </div>
 
                 {apiOfflineOnDomain && (
-                  <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                    The backend API server was not reached on this domain, so username/passcode sign-in requires running the full-stack server (<span className="font-mono font-semibold">npm start</span>). You can still sign in below with your authorized Google account.
+                  <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 leading-relaxed space-y-2">
+                    <p>
+                      The backend API server (<span className="font-mono font-semibold">/api/*</span>) was not reached on{' '}
+                      <span className="font-mono font-semibold">
+                        {typeof window !== 'undefined' ? window.location.hostname : 'this domain'}
+                      </span>
+                      . Full-stack username/passcode sign-in requires running <span className="font-mono font-semibold">npm start</span> on this host.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        void refreshAdminAuthStatus();
+                      }}
+                      className="inline-flex items-center font-semibold underline hover:opacity-80 cursor-pointer"
+                    >
+                      Retry backend check
+                    </button>
                   </div>
                 )}
 
@@ -364,7 +381,7 @@ export function AdminLoginView() {
 
                   <button
                     type="submit"
-                    disabled={busy || apiOfflineOnDomain}
+                    disabled={busy}
                     style={{ backgroundColor: brandColor }}
                     className="w-full h-11 px-4 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                   >
