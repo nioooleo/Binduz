@@ -59,10 +59,32 @@ function VisualEditFloatBar() {
 }
 
 function NewspaperShell() {
-  const { activeView, isStaffAuthenticated } = useNewspaper();
+  const { activeView, isStaffAuthenticated, siteSettings } = useNewspaper();
+  const isMaintenanceLocked =
+    Boolean(siteSettings.maintenanceMode) && !isStaffAuthenticated && activeView !== 'admin_login';
+  const isStandaloneWorkspace =
+    activeView === 'admin_login' || (isStaffAuthenticated && activeView === 'newsroom');
 
   const renderMainView = () => {
     if (activeView === 'admin_login') return <AdminLoginView />;
+    if (isMaintenanceLocked) {
+      return (
+        <section className="max-w-2xl mx-auto px-4 sm:px-6 py-20 text-center">
+          <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-8 sm:p-10 shadow-sm space-y-4">
+            <div className="font-mono text-[11px] uppercase tracking-widest text-[#E1262D] font-bold">
+              Scheduled Maintenance Notice
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-neutral-900 dark:text-white">
+              {siteSettings.siteName || 'Binduz Press'} Desk Maintenance
+            </h1>
+            <p className="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
+              {siteSettings.maintenanceMessage ||
+                'Our newsroom is currently performing scheduled infrastructure maintenance. We will return shortly.'}
+            </p>
+          </div>
+        </section>
+      );
+    }
     if (activeView === 'page') return <CustomPageView />;
     if (isStaffAuthenticated) {
       if (activeView === 'newsroom') return <NewsroomDashboard />;
@@ -74,17 +96,23 @@ function NewspaperShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FDFBF7] dark:bg-[#0B0F17] text-neutral-900 dark:text-neutral-100 transition-colors">
-      <Header />
-      <UtilityRibbon />
+    <div
+      className={`min-h-screen flex flex-col transition-colors ${
+        isStandaloneWorkspace
+          ? 'bg-[#F5F6FA] dark:bg-[#090D16] text-slate-900 dark:text-neutral-100'
+          : 'bg-[#FDFBF7] dark:bg-[#0B0F17] text-neutral-900 dark:text-neutral-100'
+      }`}
+    >
+      {!isStandaloneWorkspace && <Header />}
+      {!isStandaloneWorkspace && !isMaintenanceLocked && <UtilityRibbon />}
 
       <main className="flex-1">{renderMainView()}</main>
 
-      <Footer />
-      <ArticleReaderModal />
-      <BookmarksDrawer />
+      {!isStandaloneWorkspace && <Footer />}
+      {!isMaintenanceLocked && <ArticleReaderModal />}
+      {!isStandaloneWorkspace && siteSettings.enableBookmarks !== false && <BookmarksDrawer />}
       <ToastNotifications />
-      <VisualEditFloatBar />
+      {!isStandaloneWorkspace && <VisualEditFloatBar />}
       <OfflineIndicator />
     </div>
   );

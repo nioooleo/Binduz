@@ -1,21 +1,53 @@
-import { ArrowUp, Check, Headphones, Mail, MapPin, Video } from 'lucide-react';
+import { ArrowUp, Check, Edit3, Headphones, Mail, MapPin, Shield, Video } from 'lucide-react';
 import React, { useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
-import { CATEGORIES } from '../data/seedArticles';
 import { ActiveView, CategoryName, NavigationItem } from '../types/newspaper';
+
+function isSafeHttpOrLocalUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('/src/assets/') ||
+    trimmed.startsWith('/assets/')
+  ) {
+    return true;
+  }
+  return /^https?:\/\//i.test(trimmed);
+}
+
+function openExternalSafely(url: string) {
+  if (!/^https?:\/\//i.test(url.trim())) return;
+  const link = document.createElement('a');
+  link.href = url.trim();
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
 
 export function Footer() {
   const {
     setActiveView,
+    goHome,
     setSelectedCategory,
+    setSelectedTopic,
+    setSelectedTag,
     setSearchQuery,
     openCustomPage,
     isStaffAuthenticated,
+    permissions,
+    visualEditMode,
+    openCmsWorkspace,
     siteSettings,
     navigationItems,
+    managedCategories,
     publishedPages,
     bureaus,
     setSelectedBureauId,
+    setActiveBureauFilterId,
     subscribeNewsletter,
     bookmarks,
     setBookmarksDrawerOpen,
@@ -55,13 +87,16 @@ export function Footer() {
       setSelectedCategory(item.targetValue as CategoryName);
       setActiveView('frontpage');
     } else if (item.targetType === 'url' && /^https?:\/\//i.test(item.targetValue)) {
-      window.open(item.targetValue, '_blank', 'noopener,noreferrer');
+      openExternalSafely(item.targetValue);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const scrollToHomeSection = (sectionId: string) => {
     setSearchQuery('');
+    setActiveBureauFilterId(null);
+    setSelectedTopic('All');
+    setSelectedTag('All');
     setSelectedCategory('All');
     setActiveView('frontpage');
     setTimeout(() => {
@@ -87,25 +122,44 @@ export function Footer() {
       style={siteSettings.footerBgColor ? { backgroundColor: siteSettings.footerBgColor } : undefined}
       className="bg-[#0B0F17] text-neutral-300 border-t border-neutral-800/90 mt-14"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-12 gap-10 text-xs">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 sm:gap-10 text-xs">
         {/* Column 1: Publication Identity & Broadcast Links */}
-        <div className="md:col-span-4 space-y-4">
-          <div className="flex items-center gap-3">
-            <span
-              style={{ backgroundColor: primaryColor }}
-              className="w-9 h-9 text-white font-display font-black text-lg flex items-center justify-center rounded-sm shrink-0"
-            >
-              {siteSettings.brandMarkText || 'B'}
-            </span>
+        <div className="sm:col-span-2 lg:col-span-4 space-y-4">
+          <a
+            href="/"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                goHome();
+              }
+            }}
+            aria-label={`${siteSettings.siteName || 'BINDUZ'} Home`}
+            title={`Go to ${siteSettings.siteName || 'BINDUZ'} Homepage`}
+            className="inline-flex items-center gap-3 group cursor-pointer rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E1262D]"
+          >
+            {siteSettings.siteIconUrl && isSafeHttpOrLocalUrl(siteSettings.siteIconUrl) ? (
+              <img
+                src={siteSettings.siteIconUrl}
+                alt={siteSettings.siteName || 'Site Icon'}
+                className="w-9 h-9 rounded-sm object-cover shrink-0 bg-white/10 group-hover:opacity-90 transition-opacity"
+              />
+            ) : (
+              <span
+                style={{ backgroundColor: primaryColor }}
+                className="w-9 h-9 text-white font-display font-black text-lg flex items-center justify-center rounded-sm shrink-0 group-hover:opacity-90 transition-opacity"
+              >
+                {siteSettings.brandMarkText || 'B'}
+              </span>
+            )}
             <div className="min-w-0">
-              <div className="font-display font-bold text-lg text-white tracking-tight truncate">
+              <div className="font-display font-bold text-lg text-white group-hover:text-[#E1262D] transition-colors tracking-tight truncate">
                 {siteSettings.siteName}
               </div>
               <div className="font-mono text-[10px] text-neutral-400 tracking-[0.14em] uppercase truncate">
                 {siteSettings.tagline || 'Bangladesh & International Broadsheet'}
               </div>
             </div>
-          </div>
+          </a>
 
           <p className="text-neutral-400 leading-relaxed max-w-sm">
             {siteSettings.footerBio ||
@@ -116,7 +170,7 @@ export function Footer() {
             <button
               type="button"
               onClick={() => scrollToHomeSection('section-video-news')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Video className="w-3.5 h-3.5 text-[#E1262D]" />
               <span>Video News</span>
@@ -124,7 +178,7 @@ export function Footer() {
             <button
               type="button"
               onClick={() => scrollToHomeSection('section-audio-news')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Headphones className="w-3.5 h-3.5 text-sky-400" />
               <span>Listen to News</span>
@@ -133,33 +187,38 @@ export function Footer() {
         </div>
 
         {/* Column 2: Editorial Desks & Published Pages */}
-        <div className="md:col-span-4 space-y-4">
+        <div className="lg:col-span-4 space-y-4">
           <div className="text-xs font-bold uppercase tracking-wider text-white pb-2 border-b border-neutral-800/80">
             {footerLinks.length > 0 ? 'Editorial Desks & Pages' : 'Editorial Desks'}
           </div>
 
           <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSelectedCategory(cat);
-                  setActiveView('frontpage');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="text-left text-neutral-400 hover:text-white transition-colors cursor-pointer truncate"
-              >
-                {cat}
-              </button>
-            ))}
+            {managedCategories
+              .filter((c) => c.visible !== false)
+              .map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setActiveBureauFilterId(null);
+                    setSelectedTopic('All');
+                    setSelectedTag('All');
+                    setSelectedCategory(cat.name as CategoryName);
+                    setActiveView('frontpage');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="text-left text-neutral-400 hover:text-white py-0.5 transition-colors cursor-pointer truncate"
+                >
+                  {cat.name}
+                </button>
+              ))}
             {footerLinks.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleLinkClick(item)}
-                className="text-left text-neutral-300 hover:text-white font-medium transition-colors cursor-pointer truncate"
+                className="text-left text-neutral-300 hover:text-white py-0.5 font-medium transition-colors cursor-pointer truncate"
               >
                 {item.label}
               </button>
@@ -168,7 +227,7 @@ export function Footer() {
         </div>
 
         {/* Column 3: News Bureaus & Daily Morning Brief */}
-        <div className="md:col-span-4 space-y-4">
+        <div className="lg:col-span-4 space-y-4">
           <div className="text-xs font-bold uppercase tracking-wider text-white pb-2 border-b border-neutral-800/80">
             News Bureaus &amp; Daily Brief
           </div>
@@ -180,7 +239,11 @@ export function Footer() {
                 type="button"
                 onClick={() => {
                   setSelectedBureauId(b.id);
+                  setActiveBureauFilterId(b.id);
                   setSelectedCategory('All');
+                  setSelectedTopic('All');
+                  setSelectedTag('All');
+                  setSearchQuery('');
                   setActiveView('frontpage');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -197,40 +260,60 @@ export function Footer() {
             ))}
           </div>
 
-          <form onSubmit={handleQuickSubscribe} className="pt-2 space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-neutral-300">
-              <Mail className="w-3.5 h-3.5 text-[#E1262D]" />
-              <span>Morning Dispatch Briefing</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="reader@domain.com"
-                aria-label="Email address for daily briefing"
-                className="flex-1 min-w-0 px-3 py-2 rounded bg-white/5 border border-neutral-800 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#E1262D]"
-              />
-              <button
-                type="submit"
-                disabled={submitting}
-                style={{ backgroundColor: primaryColor }}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                {subscribed ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Subscribed</span>
-                  </>
-                ) : (
-                  <span>{submitting ? 'Saving...' : 'Subscribe'}</span>
-                )}
-              </button>
-            </div>
-          </form>
+          {siteSettings.showFooterNewsletter !== false && (
+            <form onSubmit={handleQuickSubscribe} className="pt-2 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-neutral-300">
+                <Mail className="w-3.5 h-3.5 text-[#E1262D]" />
+                <span>Morning Dispatch Briefing</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="reader@domain.com"
+                  aria-label="Email address for daily briefing"
+                  className="flex-1 min-w-0 px-3 py-2 rounded bg-white/5 border border-neutral-800 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#E1262D]"
+                />
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  style={{ backgroundColor: primaryColor }}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {subscribed ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Subscribed</span>
+                    </>
+                  ) : (
+                    <span>{submitting ? 'Saving...' : 'Subscribe'}</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
+
+      {visualEditMode && permissions.canCustomizeSite && (
+        <div className="border-t border-amber-800/60 bg-amber-950/40 px-4 py-2 text-xs">
+          <div className="max-w-7xl mx-auto flex items-center justify-between">
+            <span className="text-amber-200 font-medium">
+              Visual Edit Mode · Footer Bio, Copyright, Columns &amp; Newsletter
+            </span>
+            <button
+              type="button"
+              onClick={() => openCmsWorkspace('appearance', { area: 'footer' })}
+              className="inline-flex items-center gap-1 font-bold text-[#E1262D] hover:underline cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Edit Footer Settings</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Legal & Navigation Strip */}
       <div className="border-t border-neutral-800/80 bg-[#080B12]">
@@ -240,7 +323,7 @@ export function Footer() {
               `© ${new Date().getFullYear()} ${siteSettings.siteName} · Bangladesh & International Edition`}
           </div>
 
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-5">
             <button
               type="button"
               onClick={() => setBookmarksDrawerOpen(true)}
@@ -248,6 +331,19 @@ export function Footer() {
             >
               Saved Reading List ({bookmarks.length})
             </button>
+            {isStaffAuthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('newsroom');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="inline-flex items-center gap-1 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Shield className="w-3 h-3 text-[#E1262D]" />
+                <span>Newsroom CMS</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}

@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Award,
   Bookmark,
+  Building2,
   Check,
   Edit3,
   ExternalLink,
@@ -9,20 +10,41 @@ import {
   FileText,
   Flame,
   Mail,
+  MapPin,
+  Megaphone,
   Pause,
   Play,
   Sparkles,
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { motion } from 'motion/react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
-import { CATEGORIES } from '../data/seedArticles';
 import { ActiveView, Article, CategoryName, HomepageSection } from '../types/newspaper';
 import { HeroEditorial } from './HeroEditorial';
+import { GlobalNewspapersSection } from './GlobalNewspapersSection';
 import { LiveNewsSection } from './LiveNewsSection';
 import { AudioNewsSection, VideoNewsSection } from './MediaShowcaseSections';
+import { MarketsCommoditiesSection } from './TopicShowcaseSections';
+
+const FALLBACK_CARD_IMG = '/src/assets/images/hero_climate_desk_1795430987467.jpg';
+
+function handleCardImgError(e: React.SyntheticEvent<HTMLImageElement>) {
+  const img = e.currentTarget;
+  if (!img.src.endsWith(FALLBACK_CARD_IMG)) {
+    img.src = FALLBACK_CARD_IMG;
+  }
+}
+
+function openExternalSafely(url: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
 
 export function NewsGridSections() {
   const {
@@ -33,6 +55,10 @@ export function NewsGridSections() {
     openArticle,
     selectedCategory,
     setSelectedCategory,
+    selectedTopic,
+    setSelectedTopic,
+    selectedTag,
+    setSelectedTag,
     searchQuery,
     setSearchQuery,
     followedTopics,
@@ -41,12 +67,16 @@ export function NewsGridSections() {
     toggleBookmark,
     campaigns,
     trackCampaignClick,
+    trackCampaignImpression,
     subscribeNewsletter,
     setActiveView,
+    openCmsWorkspace,
     openCustomPage,
     isStaffAuthenticated,
     bureaus,
-    rssFeeds,
+    activeBureauFilterId,
+    setActiveBureauFilterId,
+    managedCategories,
     visualEditMode,
     permissions,
     siteSettings,
@@ -57,38 +87,109 @@ export function NewsGridSections() {
   const [trendingTab, setTrendingTab] = useState<'All' | CategoryName>('All');
   const [marqueePaused, setMarqueePaused] = useState(false);
   const [bentoTab, setBentoTab] = useState<'All' | CategoryName>('All');
+  const [promoIdx, setPromoIdx] = useState(0);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterFreq, setNewsletterFreq] = useState<'daily' | 'weekly' | 'breaking'>('daily');
   const [subscribedOk, setSubscribedOk] = useState(false);
+  const trackedImpressionsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const active = campaigns.filter((c) => c.status === 'active');
+    const hasPromoSection = homepageSections.some(
+      (s) => s.visible && (s.sectionType === 'brand_promotions' || s.sectionType === 'custom_banner')
+    );
+    if (!hasPromoSection || active.length === 0) return;
+    active.forEach((camp) => {
+      if (!trackedImpressionsRef.current.has(camp.id)) {
+        trackedImpressionsRef.current.add(camp.id);
+        trackCampaignImpression(camp);
+      }
+    });
+  }, [campaigns, homepageSections, trackCampaignImpression]);
 
   const primaryColor = siteSettings.primaryColor || '#E1262D';
 
+  const visibleCategories = useMemo(
+    () => managedCategories.filter((c) => c.visible !== false),
+    [managedCategories]
+  );
+
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    CATEGORIES.forEach((c) => {
-      counts[c] = 0;
+    visibleCategories.forEach((c) => {
+      counts[c.name] = 0;
     });
     publishedArticles.forEach((a) => {
       counts[a.category] = (counts[a.category] || 0) + 1;
     });
     return counts;
-  }, [publishedArticles]);
+  }, [publishedArticles, visibleCategories]);
 
-  // Search / Selected Category Mode
+  const activeBureau = useMemo(
+    () => (activeBureauFilterId ? bureaus.find((b) => b.id === activeBureauFilterId) || null : null),
+    [activeBureauFilterId, bureaus]
+  );
+
+  // Search / Selected Category / Selected Topic / Selected Tag / Active Bureau Mode
   const searchFiltered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const tagLower = selectedTag === 'All' ? '' : selectedTag.trim().toLowerCase();
+    const topicLower = selectedTopic === 'All' ? '' : selectedTopic.trim().toLowerCase();
+    const bureauTerms = activeBureau
+      ? [
+          activeBureau.city.toLowerCase(),
+          activeBureau.country.toLowerCase(),
+          ...activeBureau.deskFocus
+            .toLowerCase()
+            .split(/[\s,&/]+/)
+            .filter((w) => w.length >= 4),
+        ]
+      : [];
     return publishedArticles.filter((art) => {
       const catOk = selectedCategory === 'All' || art.category === selectedCategory;
+      const topicTokens = topicLower
+        .split(/[\s&]+/)
+        .map((w) => w.trim())
+        .filter((w) => w.length >= 4);
+      const topicOk =
+        !topicLower ||
+        (art.topic || '').toLowerCase() === topicLower ||
+        topicTokens.some(
+          (tok) =>
+            art.title.toLowerCase().includes(tok) ||
+            art.category.toLowerCase().includes(tok) ||
+            (art.tags || []).some((tg) => tg.toLowerCase().includes(tok))
+        );
+      const tagOk =
+        !tagLower ||
+        (art.tags || []).some((tg) => tg.toLowerCase() === tagLower) ||
+        art.category.toLowerCase() === tagLower ||
+        (tagLower === 'top' && (art.isFeatured || art.isEditorsPick)) ||
+        (tagLower === 'trend' && art.isTrending) ||
+        (tagLower === 'live' && (art.isBreaking || art.id.startsWith('live-'))) ||
+        tagLower === 'news';
+      const bureauOk =
+        !activeBureau ||
+        bureauTerms.some(
+          (term) =>
+            (art.locationName || '').toLowerCase().includes(term) ||
+            art.title.toLowerCase().includes(term) ||
+            art.excerpt.toLowerCase().includes(term) ||
+            (art.sourceName || '').toLowerCase().includes(term) ||
+            art.category.toLowerCase().includes(term)
+        );
       const qOk =
         !q ||
         art.title.toLowerCase().includes(q) ||
         art.excerpt.toLowerCase().includes(q) ||
         art.authorName.toLowerCase().includes(q) ||
         (art.sourceName || '').toLowerCase().includes(q) ||
-        art.category.toLowerCase().includes(q);
-      return catOk && qOk;
+        art.category.toLowerCase().includes(q) ||
+        (art.topic || '').toLowerCase().includes(q) ||
+        (art.tags || []).some((tg) => tg.toLowerCase().includes(q));
+      return catOk && topicOk && tagOk && bureauOk && qOk;
     });
-  }, [publishedArticles, selectedCategory, searchQuery]);
+  }, [publishedArticles, selectedCategory, selectedTopic, selectedTag, activeBureau, searchQuery]);
 
   const scrollToDomTarget = (slug: string) => {
     const normalized = slug.replace(/_/g, '-');
@@ -104,15 +205,18 @@ export function NewsGridSections() {
       scrollToDomTarget(slug);
       return;
     }
-    if (rawUrl.startsWith('view:') && isStaffAuthenticated) {
-      setActiveView(rawUrl.slice(5) as ActiveView);
+    if (rawUrl.startsWith('view:')) {
+      const targetView = rawUrl.slice(5) as ActiveView;
+      if (targetView === 'frontpage' || targetView === 'page' || isStaffAuthenticated) {
+        setActiveView(targetView);
+      }
     } else if (rawUrl.startsWith('page:')) {
       openCustomPage(rawUrl.slice(5));
     } else if (rawUrl.startsWith('category:')) {
       setSearchQuery('');
       setSelectedCategory(rawUrl.slice(9) as CategoryName);
     } else if (/^https?:\/\//i.test(rawUrl)) {
-      window.open(rawUrl, '_blank', 'noopener,noreferrer');
+      openExternalSafely(rawUrl);
     } else {
       scrollToDomTarget('newsletter');
     }
@@ -136,7 +240,7 @@ export function NewsGridSections() {
     if (!visualEditMode || !permissions.canCustomizeSite) return null;
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 mb-2 flex items-center justify-between gap-2 text-xs">
-        <div className="w-full px-3 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex items-center justify-between gap-3">
+        <div className="w-full px-3 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2.5">
           <span className="font-semibold text-amber-900 dark:text-amber-200">
             Editable Section: <strong>{sec.title}</strong> ({sec.sectionType})
           </span>
@@ -151,11 +255,11 @@ export function NewsGridSections() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('newsroom')}
+              onClick={() => openCmsWorkspace('sections', { sectionId: sec.id })}
               className="inline-flex items-center gap-1 font-bold text-[#E1262D] hover:underline cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5" />
-              <span>Customize in CMS</span>
+              <span>Edit Section in CMS</span>
             </button>
           </div>
         </div>
@@ -163,17 +267,53 @@ export function NewsGridSections() {
     );
   };
 
-  // Search / Category Filter View
-  if (searchQuery.trim() || selectedCategory !== 'All') {
+  const sectionPaddingClass = (sec: HomepageSection) =>
+    sec.paddingY === 'compact'
+      ? 'py-2'
+      : sec.paddingY === 'spacious'
+        ? 'py-8'
+        : '';
+
+  const sectionGridColsClass = (sec: HomepageSection, fallbackCols = 3) => {
+    const cols = sec.columns || fallbackCols;
+    if (cols === 2) return 'grid-cols-1 md:grid-cols-2';
+    if (cols === 4) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+    return 'grid-cols-1 md:grid-cols-3';
+  };
+
+  // Search / Category / Topic / Tag / Bureau Filter View
+  if (
+    searchQuery.trim() ||
+    selectedCategory !== 'All' ||
+    selectedTopic !== 'All' ||
+    selectedTag !== 'All' ||
+    activeBureau !== null
+  ) {
     return (
       <section className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800 mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800 mb-8">
           <div>
-            <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white">
-              {selectedCategory !== 'All' ? `${selectedCategory} Desk` : 'Search Dispatches'}
+            <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+              {activeBureau ? (
+                <>
+                  <MapPin className="w-5 h-5 text-[#E1262D] shrink-0" />
+                  <span>{activeBureau.city} Bureau Dispatches</span>
+                </>
+              ) : selectedCategory !== 'All' ? (
+                `${selectedCategory} Desk`
+              ) : selectedTopic !== 'All' ? (
+                `${selectedTopic} Topic`
+              ) : selectedTag !== 'All' ? (
+                `${selectedTag} Collection`
+              ) : (
+                'Search Dispatches'
+              )}
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
               {searchFiltered.length} verified dispatches
+              {activeBureau
+                ? ` · ${activeBureau.country}${activeBureau.weatherTempC ? ` (${activeBureau.weatherTempC})` : ''} · ${activeBureau.deskFocus}`
+                : ''}
               {searchQuery.trim() ? ` matching "${searchQuery.trim()}"` : ''}
             </p>
           </div>
@@ -181,9 +321,12 @@ export function NewsGridSections() {
             type="button"
             onClick={() => {
               setSelectedCategory('All');
+              setSelectedTopic('All');
+              setSelectedTag('All');
+              setActiveBureauFilterId(null);
               setSearchQuery('');
             }}
-            className="text-xs font-semibold text-[#E1262D] hover:underline cursor-pointer"
+            className="text-xs font-semibold text-[#E1262D] hover:underline cursor-pointer min-h-[36px] px-2"
           >
             Reset Filter
           </button>
@@ -197,9 +340,9 @@ export function NewsGridSections() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {searchFiltered.map((article) => (
+            {searchFiltered.map((article, idx) => (
               <article
-                key={article.id}
+                key={`search-${article.id}-${idx}`}
                 className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden flex flex-col group"
               >
                 <button
@@ -208,9 +351,10 @@ export function NewsGridSections() {
                   className="text-left cursor-pointer"
                 >
                   <img
-                    src={article.imageUrl}
+                    src={article.imageUrl || FALLBACK_CARD_IMG}
                     alt={article.title}
                     referrerPolicy="no-referrer"
+                    onError={handleCardImgError}
                     className="w-full h-48 object-cover group-hover:scale-[1.02] transition-transform duration-300"
                   />
                 </button>
@@ -219,6 +363,7 @@ export function NewsGridSections() {
                     <span style={{ color: primaryColor }} className="font-bold uppercase">
                       {article.category}
                     </span>{' '}
+                    {article.pdfUrl ? '· PDF ' : ''}
                     · {article.displayDate}
                   </div>
                   <button
@@ -275,11 +420,21 @@ export function NewsGridSections() {
       case 'hero_slider_trending':
         return <HeroEditorial key={sec.id} sectionConfig={sec} />;
 
+      case 'markets_commodities_pulse':
+        if (siteSettings.enableLiveMarkets === false) return null;
+        return (
+          <MarketsCommoditiesSection
+            key={sec.id}
+            section={sec}
+            editBar={renderSectionEditBar(sec)}
+          />
+        );
+
       case 'breaking_news': {
         const items = filterForSection(sec, (a) => Boolean(a.isBreaking));
         if (items.length === 0) return null;
         return (
-          <div key={sec.id}>
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
             {renderSectionEditBar(sec)}
             <section className="max-w-7xl mx-auto px-4 sm:px-6">
               <div className="flex items-center gap-3 mb-5">
@@ -289,10 +444,10 @@ export function NewsGridSections() {
                 </h2>
                 <span className="h-[2px] flex-1 bg-gradient-to-r from-[#E1262D] via-[#E1262D]/30 to-transparent" />
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {items.map((art) => (
+              <div className={`grid ${sectionGridColsClass(sec, 3)} gap-5`}>
+                {items.map((art, idx) => (
                   <button
-                    key={art.id}
+                    key={`brk-${art.id}-${idx}`}
                     type="button"
                     onClick={() => openArticle(art)}
                     className="text-left p-4 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md hover:border-[#E1262D] transition-colors group cursor-pointer"
@@ -301,14 +456,16 @@ export function NewsGridSections() {
                       <span style={{ color: primaryColor }} className="font-bold uppercase">
                         {art.category}
                       </span>{' '}
-                      · {art.displayDate}
+                      {sec.showDate !== false ? `· ${art.displayDate}` : ''}
                     </div>
                     <h3 className="font-display text-base font-bold text-neutral-900 dark:text-white mt-1.5 group-hover:text-[#E1262D] leading-snug">
                       {art.title}
                     </h3>
-                    <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1.5 line-clamp-2">
-                      {art.excerpt}
-                    </p>
+                    {sec.showExcerpt !== false && (
+                      <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1.5 line-clamp-2">
+                        {art.excerpt}
+                      </p>
+                    )}
                   </button>
                 ))}
               </div>
@@ -332,20 +489,24 @@ export function NewsGridSections() {
             <section id="section-latest-news" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3 flex-1 min-w-[200px]">
-                  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-[#E1262D] animate-pulse shrink-0" />
+                  <span
+                    aria-hidden="true"
+                    style={{ backgroundColor: primaryColor }}
+                    className="inline-block w-1 h-5 shrink-0"
+                  />
                   <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white whitespace-nowrap">
                     {sec.title}
                   </h2>
                   <span className="h-[2px] flex-1 bg-gradient-to-r from-[#E1262D] via-[#E1262D]/30 to-transparent" />
                 </div>
 
-                <div className="flex items-center gap-3 overflow-x-auto">
-                  <div className="flex items-center gap-3.5 text-xs font-semibold overflow-x-auto">
-                    {(['All', ...CATEGORIES] as const).slice(0, 8).map((tab) => (
+                <div className="flex items-center gap-3 w-full sm:w-auto overflow-x-auto no-scrollbar">
+                  <div className="flex items-center gap-3.5 text-xs font-semibold overflow-x-auto no-scrollbar pb-0.5">
+                    {(['All', ...managedCategories.filter((c) => c.visible !== false).map((c) => c.name)] as const).map((tab) => (
                       <button
                         key={tab}
                         type="button"
-                        onClick={() => setLatestTab(tab)}
+                        onClick={() => setLatestTab(tab as 'All' | CategoryName)}
                         className={`whitespace-nowrap cursor-pointer transition-colors ${
                           latestTab === tab
                             ? 'text-[#E1262D] underline underline-offset-4'
@@ -377,7 +538,7 @@ export function NewsGridSections() {
                   <div className={`binduz-marquee-track gap-4 ${marqueePaused ? 'is-paused' : ''}`}>
                     {marqueeItems.map((item, idx) => (
                       <article
-                        key={`${item.id}-${idx}`}
+                        key={`latest-mq-${item.id}-${idx}`}
                         className="w-[300px] sm:w-[340px] shrink-0 bg-white dark:bg-neutral-950/90 border border-neutral-200/90 dark:border-neutral-800 rounded-lg overflow-hidden flex items-center gap-3.5 p-3 hover:-translate-y-0.5 hover:border-[#E1262D] hover:shadow-lg transition-all duration-300 group"
                       >
                         <button
@@ -386,9 +547,10 @@ export function NewsGridSections() {
                           className="relative w-24 h-20 rounded-md overflow-hidden shrink-0 cursor-pointer"
                         >
                           <img
-                            src={item.imageUrl}
+                            src={item.imageUrl || FALLBACK_CARD_IMG}
                             alt={item.title}
                             referrerPolicy="no-referrer"
+                            onError={handleCardImgError}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         </button>
@@ -438,13 +600,14 @@ export function NewsGridSections() {
                     <span>Follow Topics for Your Personal Desk</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {CATEGORIES.slice(0, 7).map((cat) => {
-                      const followed = followedTopics.includes(cat);
+                    {visibleCategories.map((cat) => {
+                      const catName = cat.name as CategoryName;
+                      const followed = followedTopics.includes(catName);
                       return (
                         <button
-                          key={cat}
+                          key={cat.id}
                           type="button"
-                          onClick={() => toggleFollowedTopic(cat)}
+                          onClick={() => toggleFollowedTopic(catName)}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border transition-colors cursor-pointer ${
                             followed
                               ? 'border-[#0D47FF] bg-[#0D47FF]/10 text-[#0D47FF] dark:text-sky-300'
@@ -452,7 +615,7 @@ export function NewsGridSections() {
                           }`}
                         >
                           {followed && <Check className="w-3 h-3" />}
-                          <span>{cat}</span>
+                          <span>{cat.name}</span>
                         </button>
                       );
                     })}
@@ -460,9 +623,9 @@ export function NewsGridSections() {
                 </div>
                 {personalized.length > 0 && (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {personalized.map((p) => (
+                    {personalized.map((p, idx) => (
                       <button
-                        key={p.id}
+                        key={`pers-${p.id}-${idx}`}
                         type="button"
                         onClick={() => openArticle(p)}
                         className="text-left p-3.5 rounded-lg bg-white/85 dark:bg-neutral-900/85 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 hover:border-[#0D47FF] hover:shadow-md transition-all cursor-pointer"
@@ -490,24 +653,35 @@ export function NewsGridSections() {
           />
         );
 
+      case 'global_newspapers':
+        return (
+          <GlobalNewspapersSection
+            key={sec.id}
+            section={sec}
+            editBar={renderSectionEditBar(sec)}
+          />
+        );
+
       case 'trending_now': {
         const flagged = publishedArticles.filter((a) => a.isTrending);
         const basePool = flagged.length >= 4 ? flagged : publishedArticles;
         const trendingCards = basePool
           .filter((a) => trendingTab === 'All' || a.category === trendingTab)
           .slice(0, sec.itemCount || 6);
-        const list = trendingCards.length > 0 ? trendingCards : basePool.slice(0, sec.itemCount || 6);
-        if (list.length === 0) return null;
+        const list =
+          trendingTab === 'All'
+            ? trendingCards.length > 0
+              ? trendingCards
+              : basePool.slice(0, sec.itemCount || 6)
+            : trendingCards;
+        if (publishedArticles.length === 0) return null;
 
         const trendingTabs: Array<{ label: string; value: 'All' | CategoryName }> = [
           { label: 'All', value: 'All' },
-          { label: 'National', value: 'Bangladesh National' },
-          { label: 'Politics', value: 'Politics' },
-          { label: 'Economy', value: 'Economy' },
-          { label: 'Technology', value: 'Technology' },
-          { label: 'Sports', value: 'Sports' },
-          { label: 'Entertainment', value: 'Entertainment' },
-          { label: 'International', value: 'International' },
+          ...visibleCategories.map((c) => ({
+            label: c.name === 'Bangladesh National' ? 'National' : c.name,
+            value: c.name as CategoryName,
+          })),
         ];
 
         return (
@@ -523,7 +697,7 @@ export function NewsGridSections() {
                   <span className="h-[2px] flex-1 bg-gradient-to-r from-[#E1262D] via-[#0D47FF]/30 to-transparent" />
                 </div>
 
-                <div className="flex items-center gap-3.5 text-xs font-semibold overflow-x-auto">
+                <div className="flex items-center gap-3.5 text-xs font-semibold w-full sm:w-auto overflow-x-auto no-scrollbar pb-1 sm:pb-0">
                   {trendingTabs.map((tab) => (
                     <button
                       key={tab.value}
@@ -541,116 +715,224 @@ export function NewsGridSections() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {list.map((item, idx) => {
-                  const hasVideo = Boolean(item.videoUrl) || idx % 2 === 0;
-                  return (
-                    <motion.article
-                      key={item.id}
-                      initial={{ opacity: 0, y: 12 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.15 }}
-                      transition={{ duration: 0.35, delay: (idx % 3) * 0.06 }}
-                      className="rounded-xl overflow-hidden bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] hover:-translate-y-1 hover:shadow-xl transition-all duration-300 flex flex-col group"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openArticle(item)}
-                        className="relative h-48 overflow-hidden cursor-pointer text-left bg-neutral-950"
-                      >
-                        {item.videoUrl ? (
-                          <video
-                            src={item.videoUrl}
-                            poster={item.imageUrl}
-                            autoPlay
-                            muted
-                            loop
-                            playsInline
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <motion.img
-                            src={item.imageUrl}
-                            alt={item.title}
-                            referrerPolicy="no-referrer"
-                            animate={{
-                              scale: [1, 1.075],
-                              x: idx % 2 === 0 ? [0, -8] : [0, 8],
-                            }}
-                            transition={{
-                              duration: 9 + (idx % 3) * 2,
-                              repeat: Infinity,
-                              repeatType: 'reverse',
-                              ease: 'easeInOut',
-                            }}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
-                        <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/75 backdrop-blur-md text-white font-mono text-[10px] font-bold tabular-nums">
-                          #0{idx + 1} TRENDING
-                        </span>
-                        {hasVideo && (
-                          <span
-                            style={{ backgroundColor: primaryColor }}
-                            className="absolute bottom-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-white text-[10px] font-bold shadow-lg"
-                          >
-                            <Play className="w-3 h-3 fill-white" />
-                            <span>{item.videoUrl ? 'Video Reel' : 'Animated Brief'}</span>
-                          </span>
-                        )}
-                        <motion.span
-                          aria-hidden="true"
-                          animate={{ scaleX: [0.18, 1] }}
-                          transition={{
-                            duration: 7 + (idx % 3) * 2,
-                            repeat: Infinity,
-                            ease: 'linear',
-                          }}
-                          style={{ backgroundColor: primaryColor, transformOrigin: 'left' }}
-                          className="absolute bottom-0 left-0 right-0 h-[2.5px] opacity-90"
-                        />
-                      </button>
-
-                      <div className="p-4 sm:p-5 flex-1 flex flex-col">
-                        <div className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
-                          <span style={{ color: primaryColor }} className="font-bold uppercase">
-                            {item.category}
-                          </span>{' '}
-                          · <span className="tabular-nums">{item.displayDate}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openArticle(item)}
-                          className="text-left mt-1.5 cursor-pointer"
+              {list.length === 0 ? (
+                <div className="p-8 text-center rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-3">
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    No trending dispatches matched {trendingTab} yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTrendingTab('All')}
+                    className="inline-flex items-center px-3.5 py-1.5 rounded bg-[#E1262D] text-white text-xs font-bold cursor-pointer hover:opacity-90"
+                  >
+                    Show All Trending
+                  </button>
+                </div>
+              ) : (() => {
+                const leadTrend = list[0];
+                const rankedStack = list.slice(1, 5);
+                const extraRow = list.slice(5);
+                return (
+                  <div className="space-y-5">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                      {/* Lead #01 Feature Stage */}
+                      {leadTrend && (
+                        <article
+                          className={`${
+                            rankedStack.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+                          } relative rounded-xl overflow-hidden bg-neutral-950 text-white min-h-[340px] sm:min-h-[420px] flex flex-col justify-between group border border-neutral-800 shadow-lg`}
                         >
-                          <h3 className="font-display text-base sm:text-lg font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D] transition-colors">
-                            {item.title}
-                          </h3>
-                        </button>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-2 line-clamp-2 flex-1">
-                          {item.excerpt}
-                        </p>
-                        <div className="mt-3 pt-2.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-[11px] text-neutral-500">
-                          <span className="truncate max-w-[180px]">{item.sourceName || item.authorName}</span>
+                          {leadTrend.videoUrl ? (
+                            <video
+                              src={leadTrend.videoUrl}
+                              poster={leadTrend.imageUrl || FALLBACK_CARD_IMG}
+                              autoPlay
+                              muted
+                              loop
+                              playsInline
+                              className="absolute inset-0 w-full h-full object-cover opacity-80"
+                            />
+                          ) : (
+                            <img
+                              src={leadTrend.imageUrl || FALLBACK_CARD_IMG}
+                              alt={leadTrend.title}
+                              referrerPolicy="no-referrer"
+                              onError={handleCardImgError}
+                              className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:scale-[1.02] transition-transform duration-300"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/25" />
+
+                          <div className="relative z-10 p-5 flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-extrabold tracking-widest text-amber-300 uppercase tabular-nums">
+                              01 · TOP TRENDING
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span
+                                style={{ backgroundColor: primaryColor }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm text-white text-[10px] font-bold uppercase tracking-wider"
+                              >
+                                {leadTrend.videoUrl ? (
+                                  <>
+                                    <Play className="w-2.5 h-2.5 fill-white" />
+                                    <span>Video Reel</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <TrendingUp className="w-2.5 h-2.5" />
+                                    <span>Lead Trend</span>
+                                  </>
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void toggleBookmark(leadTrend)}
+                                aria-label="Save top trending story"
+                                className="w-9 h-9 rounded-md bg-black/60 hover:bg-black flex items-center justify-center text-white cursor-pointer"
+                              >
+                                <Bookmark
+                                  className={`w-3.5 h-3.5 ${
+                                    isBookmarked(leadTrend.id) ? 'fill-[#E1262D] text-[#E1262D]' : ''
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() => void toggleBookmark(item)}
-                            aria-label="Save trending story"
-                            className="hover:text-[#E1262D] cursor-pointer"
+                            onClick={() => openArticle(leadTrend)}
+                            className="relative z-10 p-5 sm:p-7 text-left space-y-2 cursor-pointer"
                           >
-                            <Bookmark
-                              className={`w-3.5 h-3.5 ${
-                                isBookmarked(item.id) ? 'fill-[#E1262D] text-[#E1262D]' : ''
-                              }`}
-                            />
+                            <div className="font-mono text-[11px] text-sky-300 font-bold uppercase">
+                              {leadTrend.category} · {leadTrend.sourceName || leadTrend.authorName} ·{' '}
+                              <span className="tabular-nums">{leadTrend.displayDate}</span>
+                            </div>
+                            <h3 className="font-display text-2xl sm:text-3xl font-extrabold text-white leading-tight group-hover:text-amber-200 transition-colors">
+                              {leadTrend.title}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-neutral-300 line-clamp-2 max-w-2xl">
+                              {leadTrend.excerpt}
+                            </p>
                           </button>
+
+                          <span
+                            aria-hidden="true"
+                            style={{ backgroundColor: primaryColor }}
+                            className="absolute bottom-0 left-0 right-0 h-[3px]"
+                          />
+                        </article>
+                      )}
+
+                      {/* Ranked #02 - #05 Horizontal Stack */}
+                      {rankedStack.length > 0 && (
+                        <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+                          {rankedStack.map((item, sIdx) => (
+                            <article
+                              key={`trend-stack-${item.id}-${sIdx}`}
+                              className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] rounded-lg p-3 flex items-center gap-3.5 transition-colors group"
+                            >
+                              <span className="font-mono text-xl font-black text-neutral-300 dark:text-neutral-700 group-hover:text-[#E1262D] tabular-nums w-7 shrink-0 text-center transition-colors">
+                                {String(sIdx + 2).padStart(2, '0')}
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={() => openArticle(item)}
+                                className="relative w-24 h-20 rounded-md overflow-hidden shrink-0 bg-neutral-950 cursor-pointer"
+                              >
+                                {item.videoUrl ? (
+                                  <video
+                                    src={item.videoUrl}
+                                    poster={item.imageUrl || FALLBACK_CARD_IMG}
+                                    autoPlay
+                                    muted
+                                    loop
+                                    playsInline
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <img
+                                    src={item.imageUrl || FALLBACK_CARD_IMG}
+                                    alt={item.title}
+                                    referrerPolicy="no-referrer"
+                                    onError={handleCardImgError}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                  />
+                                )}
+                              </button>
+
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-500">
+                                <span style={{ color: primaryColor }} className="font-bold uppercase truncate">
+                                  {item.category} · {item.displayDate}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleBookmark(item)}
+                                  aria-label="Save trending story"
+                                  className="hover:text-[#E1262D] cursor-pointer shrink-0"
+                                >
+                                  <Bookmark
+                                    className={`w-3.5 h-3.5 ${
+                                      isBookmarked(item.id) ? 'fill-[#E1262D] text-[#E1262D]' : ''
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openArticle(item)}
+                                className="text-left cursor-pointer block"
+                              >
+                                <h4 className="font-display text-sm font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D] transition-colors">
+                                  {item.title}
+                                </h4>
+                              </button>
+                              <div className="text-[10px] font-mono text-neutral-400 truncate">
+                                {item.sourceName || item.authorName}
+                              </div>
+                            </div>
+                          </article>
+                        ))}
                         </div>
+                      )}
+                    </div>
+
+                    {extraRow.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {extraRow.map((item, eIdx) => (
+                          <button
+                            key={`trend-extra-${item.id}-${eIdx}`}
+                            type="button"
+                            onClick={() => openArticle(item)}
+                            className="text-left p-3.5 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] flex items-center gap-3 group cursor-pointer"
+                          >
+                            <span className="font-mono text-sm font-black text-[#E1262D] tabular-nums shrink-0">
+                              {String(eIdx + 6).padStart(2, '0')}
+                            </span>
+                            <img
+                              src={item.imageUrl || FALLBACK_CARD_IMG}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              onError={handleCardImgError}
+                              className="w-16 h-12 rounded object-cover shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[10px] font-mono text-neutral-500 uppercase truncate">
+                                {item.category} · {item.displayDate}
+                              </div>
+                              <div className="font-display text-xs font-bold text-neutral-900 dark:text-white line-clamp-2 group-hover:text-[#E1262D] mt-0.5">
+                                {item.title}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
                       </div>
-                    </motion.article>
-                  );
-                })}
-              </div>
+                    )}
+                  </div>
+                );
+              })()}
             </section>
           </div>
         );
@@ -666,6 +948,7 @@ export function NewsGridSections() {
         );
 
       case 'audio_news':
+        if (siteSettings.enableAudioBriefings === false) return null;
         return (
           <AudioNewsSection
             key={sec.id}
@@ -681,24 +964,26 @@ export function NewsGridSections() {
             {renderSectionEditBar(sec)}
             <section className="max-w-7xl mx-auto px-4 sm:px-6">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Editable Brand Promotion Banner */}
+                {/* Company Advertisement & Brand Promotion Spotlight */}
                 <div
                   style={sec.accentColor ? { borderColor: sec.accentColor } : undefined}
-                  className="lg:col-span-7 relative rounded-md overflow-hidden bg-[#0E1522] text-white p-7 sm:p-9 flex flex-col justify-between min-h-[260px]"
+                  className="lg:col-span-7 relative rounded-lg overflow-hidden bg-[#0E1522] text-white p-6 sm:p-8 flex flex-col justify-between min-h-[260px] border border-neutral-800"
                 >
                   {sec.promoImageUrl && (
                     <img
                       src={sec.promoImageUrl}
                       alt={sec.title}
                       referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover opacity-30"
+                      onError={handleCardImgError}
+                      className="absolute inset-0 w-full h-full object-cover opacity-25"
                     />
                   )}
                   <div className="relative z-10 max-w-xl">
-                    <span className="font-mono text-[10px] uppercase tracking-widest text-amber-300 font-bold">
-                      {sec.subtitle || 'Brand Promotion'}
-                    </span>
-                    <h2 className="font-display text-2xl sm:text-3xl font-bold mt-1.5 leading-tight">
+                    <div className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-amber-300 font-bold">
+                      <Megaphone className="w-3.5 h-3.5" />
+                      <span>{sec.subtitle || 'Company Advertisement · Brand Promotion'}</span>
+                    </div>
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold mt-2 leading-tight">
                       {sec.promoHeadline || sec.title}
                     </h2>
                     {sec.promoBody && (
@@ -707,96 +992,86 @@ export function NewsGridSections() {
                       </p>
                     )}
                   </div>
-                  <div className="relative z-10 mt-6 flex flex-wrap items-center gap-3">
+
+                  {activeCampaigns.length > 0 && (
+                    <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4">
+                      {activeCampaigns.slice(0, 2).map((camp) => (
+                        <button
+                          key={camp.id}
+                          type="button"
+                          onClick={() => {
+                            void trackCampaignClick(camp);
+                            handlePromoAction(camp.targetUrl);
+                          }}
+                          className="p-3 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-amber-300 font-bold">
+                              <Building2 className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{camp.sponsor}</span>
+                            </div>
+                            <div className="text-xs font-bold text-white truncate mt-0.5">{camp.title}</div>
+                          </div>
+                          <ExternalLink className="w-3.5 h-3.5 text-neutral-300 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="relative z-10 mt-5 flex flex-wrap items-center gap-3">
                     {sec.promoButtonText && (
                       <button
                         type="button"
                         onClick={() => handlePromoAction(sec.promoButtonUrl)}
                         style={{ backgroundColor: sec.accentColor || primaryColor }}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 text-white text-xs font-bold rounded hover:opacity-90 cursor-pointer"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[40px] text-white text-xs font-bold rounded hover:opacity-90 cursor-pointer"
                       >
                         <span>{sec.promoButtonText}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    {activeCampaigns.slice(0, 1).map((camp) => (
-                      <button
-                        key={camp.id}
-                        type="button"
-                        onClick={() => {
-                          void trackCampaignClick(camp);
-                          handlePromoAction(camp.targetUrl);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded cursor-pointer"
-                      >
-                        <span>
-                          {camp.sponsor}: {camp.title}
-                        </span>
-                        <ExternalLink className="w-3 h-3" />
-                      </button>
-                    ))}
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-neutral-400">
+                      Partner Spotlight · Editorial Edition
+                    </span>
                   </div>
                 </div>
 
-                {/* Live Desk Metrics + Working Newsletter Subscription */}
-                <div className="lg:col-span-5 flex flex-col gap-4">
-                  <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md p-4">
-                    <div className="text-xs font-bold uppercase tracking-wider text-[#E1262D] mb-2.5">
-                      {t.socialFeed}
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="p-2.5 rounded bg-neutral-50 dark:bg-neutral-950">
-                        <div className="font-mono text-lg font-extrabold text-neutral-900 dark:text-white tabular-nums">
-                          {publishedArticles.length}
-                        </div>
-                        <div className="text-[10px] text-neutral-500 uppercase">Live Stories</div>
-                      </div>
-                      <div className="p-2.5 rounded bg-neutral-50 dark:bg-neutral-950">
-                        <div className="font-mono text-lg font-extrabold text-neutral-900 dark:text-white tabular-nums">
-                          {bureaus.length}
-                        </div>
-                        <div className="text-[10px] text-neutral-500 uppercase">Global Bureaus</div>
-                      </div>
-                      <div className="p-2.5 rounded bg-neutral-50 dark:bg-neutral-950">
-                        <div className="font-mono text-lg font-extrabold text-neutral-900 dark:text-white tabular-nums">
-                          {rssFeeds.filter((f) => f.enabled).length || 8}
-                        </div>
-                        <div className="text-[10px] text-neutral-500 uppercase">Verified Wires</div>
-                      </div>
-                    </div>
-                  </div>
-
+                {/* Working Newsletter Subscription */}
+                <div className="lg:col-span-5 flex flex-col">
                   <form
                     id="section-newsletter"
                     onSubmit={handleNewsletterSubmit}
-                    className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md p-4 flex-1 flex flex-col justify-between"
+                    className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-6 sm:p-7 flex-1 flex flex-col justify-between"
                   >
-                    <div>
-                      <div className="flex items-center gap-2 text-xs font-bold text-neutral-900 dark:text-white mb-1">
-                        <Mail className="w-3.5 h-3.5 text-[#E1262D]" />
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#E1262D]">
+                        <Mail className="w-4 h-4 shrink-0" />
                         <span>{t.newsletterTitle}</span>
                       </div>
-                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mb-3">
-                        Morning editorial briefing &amp; AI-indexed intelligence stored in subscriber database.
+                      <h3 className="font-display text-xl font-bold text-neutral-900 dark:text-white leading-snug">
+                        Morning Editorial Briefing
+                      </h3>
+                      <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                        Receive curated national dispatches, market highlights, and special investigations delivered directly to your inbox.
                       </p>
                     </div>
-                    <div className="space-y-2">
+                    <div className="space-y-3 mt-6">
                       <input
                         type="email"
                         required
                         value={newsletterEmail}
                         onChange={(e) => setNewsletterEmail(e.target.value)}
                         placeholder="reader@domain.com"
-                        className="w-full px-3 py-1.5 text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded text-neutral-900 dark:text-white focus:outline-none focus:border-[#E1262D]"
+                        className="w-full min-h-[40px] px-3 py-2 text-xs bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-md text-neutral-900 dark:text-white focus:outline-none focus:border-[#E1262D]"
                       />
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                         <select
                           aria-label="Newsletter frequency"
                           value={newsletterFreq}
                           onChange={(e) =>
                             setNewsletterFreq(e.target.value as 'daily' | 'weekly' | 'breaking')
                           }
-                          className="px-2 py-1.5 text-[11px] bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded cursor-pointer"
+                          className="min-h-[40px] px-3 py-2 text-xs font-medium bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-md cursor-pointer shrink-0"
                         >
                           <option value="daily">Daily</option>
                           <option value="breaking">Breaking</option>
@@ -805,7 +1080,7 @@ export function NewsGridSections() {
                         <button
                           type="submit"
                           style={{ backgroundColor: primaryColor }}
-                          className="flex-1 py-1.5 px-3 text-white text-xs font-bold rounded hover:opacity-90 transition-opacity cursor-pointer"
+                          className="flex-1 min-w-0 min-h-[40px] py-2 px-4 text-white text-xs font-bold rounded-md hover:opacity-90 transition-opacity cursor-pointer"
                         >
                           {subscribedOk ? 'Subscribed' : t.newsletterCta}
                         </button>
@@ -823,7 +1098,7 @@ export function NewsGridSections() {
         const picks = filterForSection(sec, (a) => Boolean(a.isEditorsPick));
         if (picks.length === 0) return null;
         return (
-          <div key={sec.id}>
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
             {renderSectionEditBar(sec)}
             <section className="max-w-7xl mx-auto px-4 sm:px-6">
               <div className="flex items-center gap-3 mb-5">
@@ -833,24 +1108,27 @@ export function NewsGridSections() {
                 </h2>
                 <span className="h-[2px] flex-1 bg-gradient-to-r from-[#0D47FF] via-[#0D47FF]/30 to-transparent" />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                {picks.map((pick) => (
+              <div className={`grid ${sectionGridColsClass(sec, 4)} gap-5`}>
+                {picks.map((pick, idx) => (
                   <article
-                    key={pick.id}
+                    key={`pick-${pick.id}-${idx}`}
                     className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden flex flex-col group"
                   >
-                    <button
-                      type="button"
-                      onClick={() => openArticle(pick)}
-                      className="cursor-pointer overflow-hidden"
-                    >
-                      <img
-                        src={pick.imageUrl}
-                        alt={pick.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </button>
+                    {sec.showImages !== false && (
+                      <button
+                        type="button"
+                        onClick={() => openArticle(pick)}
+                        className="cursor-pointer overflow-hidden"
+                      >
+                        <img
+                          src={pick.imageUrl || FALLBACK_CARD_IMG}
+                          alt={pick.title}
+                          referrerPolicy="no-referrer"
+                          onError={handleCardImgError}
+                          className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </button>
+                    )}
                     <div className="p-4 flex-1 flex flex-col">
                       <div className="text-[10px] font-mono uppercase text-[#0D47FF] dark:text-sky-400 font-bold">
                         {pick.category}
@@ -864,9 +1142,14 @@ export function NewsGridSections() {
                           {pick.title}
                         </h3>
                       </button>
-                      <p className="text-[11px] text-neutral-500 mt-auto pt-2">
-                        {pick.sourceName || pick.authorName}
-                      </p>
+                      {sec.showExcerpt && (
+                        <p className="text-xs text-neutral-500 mt-1.5 line-clamp-2">{pick.excerpt}</p>
+                      )}
+                      {sec.showAuthor !== false && (
+                        <p className="text-[11px] text-neutral-500 mt-auto pt-2">
+                          {pick.sourceName || pick.authorName}
+                        </p>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -886,7 +1169,7 @@ export function NewsGridSections() {
             {renderSectionEditBar(sec)}
             <section className="max-w-7xl mx-auto px-4 sm:px-6">
               <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md p-6">
-                <div className="flex items-center justify-between gap-3 mb-5 pb-3 border-b border-neutral-200 dark:border-neutral-800">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-3 border-b border-neutral-200 dark:border-neutral-800">
                   <div className="flex items-center gap-2">
                     <Flame className="w-5 h-5 text-[#E1262D]" />
                     <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white">
@@ -896,17 +1179,17 @@ export function NewsGridSections() {
                   <span className="font-mono text-xs text-neutral-400">{sec.subtitle}</span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                   {sorted.map((story, idx) => (
                     <button
-                      key={story.id}
+                      key={`read-${story.id}-${idx}`}
                       type="button"
                       onClick={() => openArticle(story)}
                       className="text-left p-3 rounded hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-colors cursor-pointer group flex flex-col justify-between border border-transparent hover:border-neutral-200 dark:hover:border-neutral-700"
                     >
                       <div>
                         <div className="font-mono text-2xl font-black text-[#E1262D]/80 tabular-nums">
-                          0{idx + 1}
+                          {String(idx + 1).padStart(2, '0')}
                         </div>
                         <div className="text-[10px] font-mono uppercase text-neutral-500 mt-1">
                           {story.category}
@@ -915,7 +1198,7 @@ export function NewsGridSections() {
                           {story.title}
                         </h3>
                       </div>
-                      <div className="mt-3 text-[10px] font-mono text-neutral-400">
+                      <div className="mt-3 text-[10px] font-mono text-neutral-400 tabular-nums">
                         {story.views > 0 ? `${story.views} views` : story.readMinutes ? `${story.readMinutes} min read` : 'Live'}
                       </div>
                     </button>
@@ -929,60 +1212,151 @@ export function NewsGridSections() {
 
       case 'categories_bento': {
         const pool = publishedArticles.filter((a) => bentoTab === 'All' || a.category === bentoTab);
-        const bentoStories = (pool.length >= 5 ? pool : publishedArticles).slice(0, 5);
+        const bentoStories = (bentoTab === 'All' ? publishedArticles : pool).slice(0, 5);
         return (
           <div key={sec.id}>
             {renderSectionEditBar(sec)}
-            <section id="section-categories-bento" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+            <section id="section-categories-bento" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+                  <span
+                    aria-hidden="true"
+                    style={{ backgroundColor: primaryColor }}
+                    className="inline-block w-1 h-5 shrink-0"
+                  />
                   <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white whitespace-nowrap">
                     {sec.title}
                   </h2>
                   <span className="h-[2px] flex-1 bg-gradient-to-r from-[#E1262D] via-[#E1262D]/30 to-transparent" />
                 </div>
-                <div className="flex items-center gap-4 text-xs font-semibold overflow-x-auto">
-                  {(['All', ...CATEGORIES] as const).map((tab) => (
+                {bentoTab !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTag('All');
+                      setSelectedTopic('All');
+                      setSelectedCategory(bentoTab);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#E1262D] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>Open {bentoTab} Desk</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Single-Line Editorial Sections Strip with Integrated Tabular Counts */}
+              <div className="flex items-center flex-nowrap gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                <button
+                  type="button"
+                  onClick={() => setBentoTab('All')}
+                  style={
+                    bentoTab === 'All'
+                      ? { backgroundColor: primaryColor, color: '#FFFFFF' }
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    bentoTab === 'All'
+                      ? 'shadow-2xs'
+                      : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-[#E1262D]'
+                  }`}
+                >
+                  <span>All</span>
+                  <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                    {publishedArticles.length}
+                  </span>
+                </button>
+                {visibleCategories.map((cat) => {
+                  const active = bentoTab === cat.name;
+                  const count = categoryCounts[cat.name] || 0;
+                  return (
                     <button
-                      key={tab}
+                      key={cat.id}
                       type="button"
-                      onClick={() => setBentoTab(tab)}
-                      className={`whitespace-nowrap cursor-pointer transition-colors ${
-                        bentoTab === tab
-                          ? 'text-[#E1262D] underline underline-offset-4'
-                          : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                      onClick={() => setBentoTab(cat.name as CategoryName)}
+                      style={
+                        active
+                          ? { backgroundColor: cat.accentColor || primaryColor, color: '#FFFFFF' }
+                          : undefined
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'shadow-2xs'
+                          : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-[#E1262D]'
                       }`}
                     >
-                      {tab}
+                      <span>{cat.name}</span>
+                      <span className="font-mono text-[10px] opacity-75 tabular-nums">{count}</span>
                     </button>
+                  );
+                })}
+              </div>
+
+              {bentoStories.length === 0 ? (
+                <div className="p-6 text-center rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-2.5">
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    No published stories in {bentoTab} yet.
+                  </p>
+                  {bentoTab !== 'All' && (
+                    <button
+                      type="button"
+                      onClick={() => setBentoTab('All')}
+                      className="inline-flex items-center px-3.5 py-1.5 rounded bg-[#E1262D] text-white text-xs font-bold cursor-pointer hover:opacity-90"
+                    >
+                      Show All Sections
+                    </button>
+                  )}
+                </div>
+              ) : bentoStories.length < 3 ? (
+                <div className={`grid grid-cols-1 ${bentoStories.length === 2 ? 'md:grid-cols-2' : ''} gap-4 sm:gap-5`}>
+                  {bentoStories.map((item, idx) => (
+                    <div
+                      key={`bento-sm-${item.id}-${idx}`}
+                      className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden flex flex-col sm:flex-row group"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openArticle(item)}
+                        className="sm:w-44 shrink-0 cursor-pointer overflow-hidden"
+                      >
+                        <img
+                          src={item.imageUrl || FALLBACK_CARD_IMG}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          onError={handleCardImgError}
+                          className="w-full h-40 sm:h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </button>
+                      <div className="p-4 flex-1 flex flex-col justify-between">
+                        <div>
+                          <div className="text-[11px] font-mono text-neutral-500">
+                            <span className="text-[#E1262D] font-bold">{item.category}</span> · {item.displayDate}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openArticle(item)}
+                            className="text-left mt-1.5 cursor-pointer"
+                          >
+                            <h3 className="font-display text-base font-bold text-neutral-900 dark:text-white leading-snug group-hover:text-[#E1262D]">
+                              {item.title}
+                            </h3>
+                          </button>
+                          <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1.5 line-clamp-2">
+                            {item.excerpt}
+                          </p>
+                        </div>
+                        <div className="text-[11px] text-neutral-500 mt-2.5">{item.sourceName || item.authorName}</div>
+                      </div>
+                    </div>
                   ))}
                 </div>
-              </div>
-
-              {/* Dynamic Category Count Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className="p-2.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] text-left transition-colors cursor-pointer"
-                  >
-                    <div className="text-xs font-bold text-neutral-900 dark:text-white truncate">{cat}</div>
-                    <div className="font-mono text-[11px] text-[#E1262D] font-bold mt-0.5 tabular-nums">
-                      {String(categoryCounts[cat] || 0).padStart(2, '0')} stories
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              {bentoStories.length > 0 && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                  <div className="lg:col-span-3 flex flex-col gap-6">
-                    {bentoStories.slice(0, 2).map((item) => (
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+                  <div className="lg:col-span-3 flex flex-col gap-4">
+                    {bentoStories.slice(0, 2).map((item, idx) => (
                       <div
-                        key={item.id}
-                        className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden flex flex-col group"
+                        key={`bento-l-${item.id}-${idx}`}
+                        className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden flex flex-col group"
                       >
                         <button
                           type="button"
@@ -990,14 +1364,15 @@ export function NewsGridSections() {
                           className="cursor-pointer overflow-hidden"
                         >
                           <img
-                            src={item.imageUrl}
+                            src={item.imageUrl || FALLBACK_CARD_IMG}
                             alt={item.title}
                             referrerPolicy="no-referrer"
-                            className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-300"
+                            onError={handleCardImgError}
+                            className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         </button>
-                        <div className="p-4">
-                          <div className="text-[11px] font-mono text-neutral-500">
+                        <div className="p-3.5">
+                          <div className="text-[10px] font-mono text-neutral-500">
                             <span className="text-[#E1262D] font-bold">{item.category}</span> ·{' '}
                             {item.displayDate}
                           </div>
@@ -1006,7 +1381,7 @@ export function NewsGridSections() {
                             onClick={() => openArticle(item)}
                             className="text-left mt-1 cursor-pointer"
                           >
-                            <h3 className="font-display text-sm font-bold text-neutral-900 dark:text-white leading-snug group-hover:text-[#E1262D]">
+                            <h3 className="font-display text-sm font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D]">
                               {item.title}
                             </h3>
                           </button>
@@ -1016,73 +1391,82 @@ export function NewsGridSections() {
                   </div>
 
                   {bentoStories[2] && (
-                    <div className="lg:col-span-6 relative min-h-[360px] rounded-md overflow-hidden flex flex-col justify-end p-6 bg-neutral-900 group">
+                    <div
+                      className={`${
+                        bentoStories.length > 3 ? 'lg:col-span-6' : 'lg:col-span-9'
+                      } relative min-h-[280px] sm:min-h-[340px] rounded-lg overflow-hidden flex flex-col justify-end p-5 sm:p-6 bg-neutral-900 group`}
+                    >
                       <img
-                        src={bentoStories[2].imageUrl}
+                        src={bentoStories[2].imageUrl || FALLBACK_CARD_IMG}
                         alt={bentoStories[2].title}
                         referrerPolicy="no-referrer"
+                        onError={handleCardImgError}
                         className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-[1.03] transition-transform duration-500"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
                       <div className="relative z-10">
-                        <div className="flex items-center gap-2 text-xs text-neutral-300 mb-2">
-                          <span className="px-2 py-0.5 bg-[#E1262D] text-white font-bold rounded-sm">
+                        <div className="flex items-center gap-2 text-xs text-neutral-300 mb-1.5">
+                          <span className="font-mono text-[11px] uppercase tracking-wider font-bold text-[#ff6b70]">
                             {bentoStories[2].category}
                           </span>
-                          <span className="font-mono">{bentoStories[2].displayDate}</span>
+                          <span className="text-neutral-500">·</span>
+                          <span className="font-mono tabular-nums">{bentoStories[2].displayDate}</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => openArticle(bentoStories[2])}
                           className="text-left cursor-pointer"
                         >
-                          <h3 className="font-display text-2xl font-bold text-white leading-snug group-hover:text-neutral-200">
+                          <h3 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug group-hover:text-neutral-200">
                             {bentoStories[2].title}
                           </h3>
                         </button>
-                        <p className="text-xs text-neutral-200/90 mt-2 line-clamp-2 max-w-lg">
+                        <p className="text-xs text-neutral-200/90 mt-1.5 line-clamp-2 max-w-lg">
                           {bentoStories[2].excerpt}
                         </p>
                       </div>
                     </div>
                   )}
 
-                  <div className="lg:col-span-3 flex flex-col gap-6">
-                    {bentoStories.slice(3, 5).map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden flex flex-col group"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openArticle(item)}
-                          className="cursor-pointer overflow-hidden"
+                  {bentoStories.length > 3 && (
+                    <div className="lg:col-span-3 flex flex-col gap-4">
+                      {bentoStories.slice(3, 5).map((item, idx) => (
+                        <div
+                          key={`bento-r-${item.id}-${idx}`}
+                          className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden flex flex-col group"
                         >
-                          <img
-                            src={item.imageUrl}
-                            alt={item.title}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        </button>
-                        <div className="p-4">
-                          <div className="text-[11px] font-mono text-neutral-500">
-                            <span className="text-[#E1262D] font-bold">{item.category}</span> ·{' '}
-                            {item.displayDate}
-                          </div>
                           <button
                             type="button"
                             onClick={() => openArticle(item)}
-                            className="text-left mt-1 cursor-pointer"
+                            className="cursor-pointer overflow-hidden"
                           >
-                            <h3 className="font-display text-sm font-bold text-neutral-900 dark:text-white leading-snug group-hover:text-[#E1262D]">
-                              {item.title}
-                            </h3>
+                            <img
+                              src={item.imageUrl || FALLBACK_CARD_IMG}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              onError={handleCardImgError}
+                              className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
                           </button>
+                          <div className="p-3.5">
+                            <div className="text-[10px] font-mono text-neutral-500">
+                              <span className="text-[#E1262D] font-bold">{item.category}</span> ·{' '}
+                              {item.displayDate}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => openArticle(item)}
+                              className="text-left mt-1 cursor-pointer"
+                            >
+                              <h3 className="font-display text-sm font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D]">
+                                {item.title}
+                              </h3>
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -1094,7 +1478,7 @@ export function NewsGridSections() {
         const reports = filterForSection(sec, (a) => Boolean(a.isSpecialReport));
         if (reports.length === 0) return null;
         return (
-          <div key={sec.id}>
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
             {renderSectionEditBar(sec)}
             <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-6">
               <div className="flex items-center gap-3 mb-6">
@@ -1105,18 +1489,21 @@ export function NewsGridSections() {
                 <span className="h-[2px] flex-1 bg-gradient-to-r from-[#0D47FF] via-[#0D47FF]/30 to-transparent" />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {reports.map((rep) => (
+              <div className={`grid ${sectionGridColsClass(sec, 3)} gap-6`}>
+                {reports.map((rep, idx) => (
                   <div
-                    key={rep.id}
+                    key={`rep-${rep.id}-${idx}`}
                     className="relative min-h-[270px] rounded-md overflow-hidden flex flex-col justify-end p-6 bg-neutral-950 text-white group"
                   >
-                    <img
-                      src={rep.imageUrl}
-                      alt={rep.title}
-                      referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:scale-105 transition-transform duration-500"
-                    />
+                    {sec.showImages !== false && (
+                      <img
+                        src={rep.imageUrl || FALLBACK_CARD_IMG}
+                        alt={rep.title}
+                        referrerPolicy="no-referrer"
+                        onError={handleCardImgError}
+                        className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:scale-105 transition-transform duration-500"
+                      />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/55 to-transparent" />
                     <div className="relative z-10">
                       <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-amber-300 mb-2">
@@ -1132,7 +1519,9 @@ export function NewsGridSections() {
                           {rep.title}
                         </h3>
                       </button>
-                      <p className="text-xs text-neutral-300 mt-2 line-clamp-2">{rep.excerpt}</p>
+                      {sec.showExcerpt !== false && (
+                        <p className="text-xs text-neutral-300 mt-2 line-clamp-2">{rep.excerpt}</p>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1142,39 +1531,140 @@ export function NewsGridSections() {
         );
       }
 
-      case 'custom_banner':
+      case 'custom_banner': {
+        const activeCampaigns = campaigns.filter((c) => c.status === 'active');
+        const activeCamp =
+          activeCampaigns.length > 0 ? activeCampaigns[promoIdx % activeCampaigns.length] : null;
+        const rawSubtitle =
+          sec.subtitle && !/promo banner/i.test(sec.subtitle)
+            ? sec.subtitle
+            : 'Featured Partner · Editorial Edition & Brand Spotlight';
+        const rawBody =
+          sec.promoBody && !/promo banner/i.test(sec.promoBody)
+            ? sec.promoBody
+            : 'Connect with decision-makers across South Asia and international desks through curated broadsheet sponsorships and verified reader placements.';
+        const bannerTitle = activeCamp?.title || sec.promoHeadline || sec.title;
+        const bannerKicker = activeCamp
+          ? `Partner Placement · ${activeCamp.sponsor}`
+          : rawSubtitle;
+        const bannerImage =
+          activeCamp?.imageUrl ||
+          sec.promoImageUrl ||
+          '/src/assets/images/world_summit_urban_1795430987551.jpg';
+        const bannerCtaUrl = activeCamp?.targetUrl || sec.promoButtonUrl || 'scroll:newsletter';
+        const bannerCtaText = activeCamp
+          ? 'Visit Partner'
+          : sec.promoButtonText || 'Explore Partner Placement';
+        const showArtwork = sec.showImages !== false;
+
         return (
-          <div key={sec.id}>
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
             {renderSectionEditBar(sec)}
-            <section className="max-w-7xl mx-auto px-4 sm:px-6">
-              <div
-                style={{ backgroundColor: sec.accentColor || '#0D47FF' }}
-                className="rounded-md p-7 sm:p-10 text-white flex flex-wrap items-center justify-between gap-6"
-              >
-                <div className="max-w-2xl">
-                  {sec.subtitle && (
-                    <div className="font-mono text-[11px] uppercase tracking-widest opacity-80 mb-1">
-                      {sec.subtitle}
+            <section id="section-promo-banner" aria-label={sec.title} className="max-w-7xl mx-auto px-4 sm:px-6">
+              <div className="relative rounded-xl overflow-hidden bg-[#090E19] text-white border border-neutral-800 shadow-lg grid grid-cols-1 lg:grid-cols-12">
+                <div
+                  style={{ backgroundColor: sec.accentColor || primaryColor }}
+                  className="lg:col-span-12 h-[3px]"
+                />
+
+                {/* Left Content Zone */}
+                <div
+                  className={`${
+                    showArtwork ? 'lg:col-span-7' : 'lg:col-span-12'
+                  } p-6 sm:p-8 flex flex-col justify-between gap-5 relative z-10`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-amber-400 font-bold">
+                        <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                        <span>{bannerKicker}</span>
+                      </span>
+                      {activeCampaigns.length > 1 && (
+                        <div className="flex items-center gap-1.5">
+                          {activeCampaigns.map((c, idx) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setPromoIdx(idx)}
+                              aria-label={`Show partner spotlight ${idx + 1}`}
+                              className={`h-1.5 rounded-sm transition-all cursor-pointer ${
+                                promoIdx % activeCampaigns.length === idx
+                                  ? 'w-5 bg-amber-400'
+                                  : 'w-2 bg-white/25 hover:bg-white/50'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold">
-                    {sec.promoHeadline || sec.title}
-                  </h2>
-                  {sec.promoBody && <p className="text-sm opacity-90 mt-2">{sec.promoBody}</p>}
+
+                    <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+                      {bannerTitle}
+                    </h2>
+
+                    {sec.showExcerpt !== false && (
+                      <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed max-w-2xl">
+                        {rawBody}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeCamp) void trackCampaignClick(activeCamp);
+                        handlePromoAction(bannerCtaUrl);
+                      }}
+                      style={{ backgroundColor: sec.accentColor || primaryColor }}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[40px] text-white text-xs font-bold rounded hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                    >
+                      <span>{bannerCtaText}</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+
+                    {activeCamp ? (
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-neutral-300">
+                        <Building2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>
+                          {activeCamp.sponsor} · {activeCamp.placement.replace(/_/g, ' ')}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[11px] text-neutral-400 uppercase tracking-wider">
+                        Special Edition · Partner Spotlight
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {sec.promoButtonText && (
+
+                {/* Right Editorial Artwork Panel */}
+                {showArtwork && (
                   <button
                     type="button"
-                    onClick={() => handlePromoAction(sec.promoButtonUrl)}
-                    className="px-5 py-2.5 bg-white text-neutral-900 font-bold text-xs rounded hover:opacity-90 cursor-pointer shrink-0"
+                    onClick={() => {
+                      if (activeCamp) void trackCampaignClick(activeCamp);
+                      handlePromoAction(bannerCtaUrl);
+                    }}
+                    aria-label={bannerTitle}
+                    className="lg:col-span-5 relative min-h-[190px] sm:min-h-[220px] bg-black overflow-hidden group cursor-pointer text-left"
                   >
-                    {sec.promoButtonText}
+                    <img
+                      src={bannerImage}
+                      alt={bannerTitle}
+                      referrerPolicy="no-referrer"
+                      onError={handleCardImgError}
+                      className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-500"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#090E19] via-[#090E19]/40 to-transparent lg:block hidden" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#090E19] via-transparent to-transparent lg:hidden" />
                   </button>
                 )}
               </div>
             </section>
           </div>
         );
+      }
 
       default:
         return null;

@@ -15,6 +15,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
 import { HomepageSection } from '../types/newspaper';
 
+const FALLBACK_HERO_IMG = '/src/assets/images/hero_climate_desk_1795430987467.jpg';
+
 export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSection }) {
   const {
     publishedArticles,
@@ -24,6 +26,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
     selectedBureauId,
     setSelectedBureauId,
     setActiveView,
+    openCmsWorkspace,
     visualEditMode,
     permissions,
     t,
@@ -66,15 +69,15 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
   };
 
   return (
-    <section aria-label="Featured News & Trending Now" className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-4">
+    <section aria-label="Featured News & Trending Now" className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-4">
       {visualEditMode && permissions.canCustomizeSite && (
-        <div className="mb-3 flex items-center justify-between px-3 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs">
           <span className="font-semibold text-amber-900 dark:text-amber-200">
             Section: {sectionConfig?.title || '70% Featured News Slider + 25% Trending Now Sidebar'}
           </span>
           <button
             type="button"
-            onClick={() => setActiveView('newsroom')}
+            onClick={() => openCmsWorkspace('sections', { sectionId: sectionConfig?.id })}
             className="inline-flex items-center gap-1 font-bold text-[#E1262D] hover:underline cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5" />
@@ -83,13 +86,13 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
         </div>
       )}
 
-      {/* 70% Automatic Featured News Slider + 25% Trending Now Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,70fr)_minmax(0,25fr)] gap-6 items-stretch">
+      {/* Featured News Slider + Trending Now Sidebar */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,72fr)_minmax(0,28fr)] gap-5 sm:gap-6 items-stretch">
         {/* LEFT 70%: Automatic Featured News Slider */}
         <div
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
-          className="relative min-h-[430px] sm:min-h-[500px] rounded-lg overflow-hidden bg-[#0B0F17] text-white flex flex-col justify-between shadow-xl border border-white/10"
+          className="relative min-h-[380px] sm:min-h-[460px] lg:min-h-[500px] rounded-lg overflow-hidden bg-[#0B0F17] text-white flex flex-col justify-between gap-4 shadow-xl border border-white/10"
         >
           {activeSlide ? (
             <>
@@ -97,7 +100,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                 <video
                   key={`hero-vid-${activeSlide.id}`}
                   src={activeSlide.videoUrl}
-                  poster={activeSlide.imageUrl}
+                  poster={activeSlide.imageUrl || FALLBACK_HERO_IMG}
                   autoPlay
                   muted
                   loop
@@ -107,9 +110,13 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
               ) : (
                 <motion.img
                   key={`hero-img-${activeSlide.id}`}
-                  src={activeSlide.imageUrl}
+                  src={activeSlide.imageUrl || FALLBACK_HERO_IMG}
                   alt={activeSlide.title}
                   referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.src.endsWith(FALLBACK_HERO_IMG)) img.src = FALLBACK_HERO_IMG;
+                  }}
                   initial={{ scale: 1.0, opacity: 0.6 }}
                   animate={{ scale: 1.07, opacity: 0.78 }}
                   transition={{ duration: 12, ease: 'linear' }}
@@ -152,7 +159,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                     type="button"
                     onClick={() => setPaused((p) => !p)}
                     aria-label={paused ? 'Resume auto slider' : 'Pause auto slider'}
-                    className="w-8 h-8 rounded bg-black/55 backdrop-blur-md hover:bg-black/80 border border-white/15 flex items-center justify-center cursor-pointer"
+                    className="w-9 h-9 rounded bg-black/60 backdrop-blur-md hover:bg-black/85 border border-white/15 flex items-center justify-center cursor-pointer"
                   >
                     {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                   </button>
@@ -162,7 +169,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                       setSlideIdx((i) => (i - 1 + featuredSlides.length) % Math.max(1, featuredSlides.length))
                     }
                     aria-label="Previous featured story"
-                    className="w-8 h-8 rounded bg-black/55 backdrop-blur-md hover:bg-[#E1262D] border border-white/15 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-9 h-9 rounded bg-black/60 backdrop-blur-md hover:bg-[#E1262D] border border-white/15 flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -172,7 +179,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                       setSlideIdx((i) => (i + 1) % Math.max(1, featuredSlides.length))
                     }
                     aria-label="Next featured story"
-                    className="w-8 h-8 rounded bg-black/55 backdrop-blur-md hover:bg-[#E1262D] border border-white/15 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-9 h-9 rounded bg-black/60 backdrop-blur-md hover:bg-[#E1262D] border border-white/15 flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -185,17 +192,18 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35 }}
-                className="relative z-10 p-5 sm:p-8 space-y-3"
+                className="relative z-10 p-5 sm:p-8 space-y-2.5 sm:space-y-3"
               >
-                <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                  <span className="px-2.5 py-0.5 bg-[#E1262D] text-white font-bold uppercase tracking-wider rounded-sm">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-wider">
+                  <span className="text-[#ff6b70] font-bold">
                     {activeSlide.category}
                   </span>
-                  <span className="font-mono text-neutral-300">{activeSlide.displayDate}</span>
+                  <span className="text-neutral-500">·</span>
+                  <span className="text-neutral-300 tabular-nums">{activeSlide.displayDate}</span>
                   {activeSlide.sourceName && (
                     <>
                       <span className="text-neutral-500">·</span>
-                      <span className="font-mono text-amber-300">{activeSlide.sourceName}</span>
+                      <span className="text-amber-300">{activeSlide.sourceName}</span>
                     </>
                   )}
                 </div>
@@ -232,7 +240,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                   <div className="flex items-center gap-1.5">
                     {featuredSlides.map((s, idx) => (
                       <button
-                        key={s.id}
+                        key={`slide-dot-${s.id}-${idx}`}
                         type="button"
                         aria-label={`Show slide ${idx + 1}`}
                         onClick={() => setSlideIdx(idx)}
@@ -282,13 +290,13 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
               <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
                 {trendingSidebar.map((story, idx) => (
                   <button
-                    key={story.id}
+                    key={`sidebar-trend-${story.id}-${idx}`}
                     type="button"
                     onClick={() => openArticle(story)}
                     className="w-full py-2.5 first:pt-1 last:pb-1 text-left flex items-center gap-2.5 group cursor-pointer"
                   >
-                    <span className="font-mono text-sm font-extrabold text-[#E1262D]/85 leading-none tabular-nums w-5 shrink-0">
-                      0{idx + 1}
+                    <span className="font-mono text-sm font-extrabold text-[#E1262D]/85 leading-none tabular-nums w-6 shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-[10px] font-mono text-neutral-500 dark:text-neutral-400 uppercase truncate">
@@ -303,7 +311,7 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                       {story.videoUrl ? (
                         <video
                           src={story.videoUrl}
-                          poster={story.imageUrl}
+                          poster={story.imageUrl || FALLBACK_HERO_IMG}
                           autoPlay
                           muted
                           loop
@@ -311,22 +319,19 @@ export function HeroEditorial({ sectionConfig }: { sectionConfig?: HomepageSecti
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <motion.img
-                          src={story.imageUrl}
+                        <img
+                          src={story.imageUrl || FALLBACK_HERO_IMG}
                           alt={story.title}
                           referrerPolicy="no-referrer"
-                          animate={{ scale: [1, 1.09], x: idx % 2 === 0 ? [0, -3] : [0, 3] }}
-                          transition={{
-                            duration: 8 + idx * 1.5,
-                            repeat: Infinity,
-                            repeatType: 'reverse',
-                            ease: 'easeInOut',
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (!img.src.endsWith(FALLBACK_HERO_IMG)) img.src = FALLBACK_HERO_IMG;
                           }}
-                          className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       )}
-                      {(story.videoUrl || idx % 2 === 0) && (
-                        <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center">
+                      {story.videoUrl && (
+                        <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center">
                           <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
                         </span>
                       )}

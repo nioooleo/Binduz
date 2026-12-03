@@ -2,7 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   User,
   onAuthStateChanged,
-  signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
 import {
@@ -24,7 +23,6 @@ import {
   auth,
   clampString,
   db,
-  googleAuthProvider,
   handleFirestoreError,
   OperationType,
   sanitizeId,
@@ -32,7 +30,12 @@ import {
   testConnection,
 } from '../lib/firebase';
 import {
+  CATEGORIES,
+  DEFAULT_CMS_PAGES,
   DEFAULT_HOMEPAGE_SECTIONS,
+  DEFAULT_MANAGED_CATEGORIES,
+  DEFAULT_MANAGED_TAGS,
+  DEFAULT_MANAGED_TOPICS,
   DEFAULT_NAVIGATION_ITEMS,
   DEFAULT_SITE_SETTINGS,
   I18N_DICT,
@@ -43,25 +46,40 @@ import {
   ActiveView,
   AdCampaign,
   ALL_ROLES,
+  AnalyticsSnapshot,
   Article,
   ArticleRevision,
   ArticleStatus,
   AuditLogItem,
+  AutomationLogItem,
+  AutomationRule,
   BookmarkItem,
   BureauLocation,
   CategoryName,
   CmsPage,
   CommentItem,
+  DashboardIntent,
   HomepageSection,
   LanguageCode,
+  ManagedCategory,
+  ManagedTag,
+  ManagedTopic,
   MediaAsset,
   NavigationItem,
+  NewsletterSubscriberRecord,
+  PageBlock,
   ROLE_PERMISSIONS,
   RoleName,
   RolePermissionConfig,
   RolePermissionSet,
   RssFeedSource,
+  ServerApiConfigSummary,
   SiteSettings,
+  SocialAccount,
+  SocialScheduledPost,
+  StaffAccount,
+  SubscriberDispatchRecord,
+  SystemDiagnosticsSnapshot,
   UserPublicProfile,
   WebVitalsSnapshot,
 } from '../types/newspaper';
@@ -80,26 +98,45 @@ interface NewspaperContextValue {
   user: User | null;
   authReady: boolean;
   adminToken: string | null;
-  adminAuthStatus: { envConfigured: boolean; claimed: boolean };
+  adminUsername: string | null;
+  staffToken: string | null;
+  staffProfile: StaffAccount | null;
+  adminAuthStatus: { envConfigured: boolean; claimed: boolean; usernameRequired?: boolean };
   actualRole: RoleName;
   effectiveRole: RoleName;
   permissions: RolePermissionSet;
   rolePermissionMatrix: RolePermissionConfig[];
   isStaffAuthenticated: boolean;
-  signInWithGoogle: () => Promise<void>;
-  loginWithAdminPasscode: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
-  claimAdminPasscode: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
+  loginUnified: (identifier: string, secret: string) => Promise<{ ok: boolean; error?: string }>;
+  loginWithAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
+  claimAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
+  loginWithStaffCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  changeStaffPassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
 
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
+  goHome: () => void;
   activePageSlug: string | null;
   openCustomPage: (slug: string) => void;
   visualEditMode: boolean;
   setVisualEditMode: (on: boolean) => void;
+  dashboardIntent: DashboardIntent | null;
+  setDashboardIntent: (intent: DashboardIntent | null) => void;
+  openCmsWorkspace: (
+    tab: NonNullable<DashboardIntent['tab']>,
+    options?: Omit<DashboardIntent, 'tab'>
+  ) => void;
 
   selectedCategory: CategoryName | 'All';
   setSelectedCategory: (cat: CategoryName | 'All') => void;
+  selectedTopic: string | 'All';
+  setSelectedTopic: (topic: string | 'All') => void;
+  selectedTag: string | 'All';
+  setSelectedTag: (tag: string | 'All') => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   followedTopics: CategoryName[];
@@ -118,12 +155,16 @@ interface NewspaperContextValue {
   publishedPages: CmsPage[];
   homepageSections: HomepageSection[];
   navigationItems: NavigationItem[];
+  managedCategories: ManagedCategory[];
+  managedTopics: ManagedTopic[];
+  managedTags: ManagedTag[];
   bureaus: BureauLocation[];
   rssFeeds: RssFeedSource[];
 
   bookmarks: BookmarkItem[];
   isBookmarked: (articleId: string) => boolean;
   toggleBookmark: (article: Article) => Promise<void>;
+  removeBookmarkById: (articleId: string) => Promise<void>;
   bookmarksDrawerOpen: boolean;
   setBookmarksDrawerOpen: (open: boolean) => void;
 
@@ -133,14 +174,25 @@ interface NewspaperContextValue {
   mediaAssets: MediaAsset[];
   campaigns: AdCampaign[];
   staffProfiles: UserPublicProfile[];
+  staffAccounts: StaffAccount[];
   privateUsers: Array<{ uid: string; email: string; role: RoleName }>;
+  serverComments: Array<CommentItem & { articleTitle?: string }>;
+  subscribers: NewsletterSubscriberRecord[];
+  subscriberDispatches: SubscriberDispatchRecord[];
+  automationRules: AutomationRule[];
+  automationLogs: AutomationLogItem[];
+  socialAccounts: SocialAccount[];
+  socialPosts: SocialScheduledPost[];
   auditLogs: AuditLogItem[];
+  analytics: AnalyticsSnapshot;
+  systemDiagnostics: SystemDiagnosticsSnapshot | null;
   siteSettings: SiteSettings;
 
   darkMode: boolean;
   toggleDarkMode: () => void;
   language: LanguageCode;
   setLanguage: (lang: LanguageCode) => void;
+  isRtl: boolean;
   t: (typeof I18N_DICT)['en'];
 
   notifications: NotificationItem[];
@@ -152,9 +204,18 @@ interface NewspaperContextValue {
   webVitals: WebVitalsSnapshot;
   selectedBureauId: string;
   setSelectedBureauId: (id: string) => void;
+  activeBureauFilterId: string | null;
+  setActiveBureauFilterId: (id: string | null) => void;
 
   saveArticle: (draft: Partial<Article>, isNew?: boolean, changeSummary?: string) => Promise<Article | null>;
   transitionArticleStatus: (article: Article, nextStatus: ArticleStatus) => Promise<void>;
+  toggleHideArticle: (article: Article) => Promise<void>;
+  softDeleteArticle: (article: Article) => Promise<void>;
+  restoreArticle: (article: Article) => Promise<void>;
+  bulkUpdateArticles: (
+    ids: string[],
+    operation: 'publish' | 'draft' | 'archive' | 'hide' | 'unhide' | 'trash' | 'restore' | 'delete'
+  ) => Promise<void>;
   deleteArticle: (articleId: string) => Promise<void>;
   fetchArticleRevisions: (articleId: string) => Promise<ArticleRevision[]>;
 
@@ -164,19 +225,99 @@ interface NewspaperContextValue {
 
   saveHomepageSections: (sections: HomepageSection[]) => Promise<void>;
   saveNavigationItems: (items: NavigationItem[]) => Promise<void>;
+  saveManagedCategories: (categories: ManagedCategory[]) => Promise<void>;
+  saveManagedTopics: (topics: ManagedTopic[]) => Promise<void>;
+  saveManagedTags: (tags: ManagedTag[]) => Promise<void>;
   saveSiteSettings: (settings: Partial<SiteSettings>) => Promise<void>;
   saveRolePermissions: (matrix: RolePermissionConfig[]) => Promise<void>;
   saveRssFeeds: (feeds: RssFeedSource[]) => Promise<void>;
 
+  runAiComposeAssist: (params: {
+    mode: 'headlines' | 'polish' | 'excerpt' | 'tags_seo';
+    title?: string;
+    excerpt?: string;
+    content?: string;
+    category?: string;
+  }) => Promise<{
+    headlines?: string[];
+    polishedContent?: string;
+    excerpt?: string;
+    suggestedTags?: string[];
+    seoTitle?: string;
+    seoDescription?: string;
+    focusKeywords?: string[];
+  } | null>;
+  runAiPageAssist: (prompt: string, pageTitle?: string) => Promise<PageBlock[] | null>;
+  testEditorialWebhook: (
+    webhookUrl: string
+  ) => Promise<{ ok: boolean; status?: number; error?: string }>;
+
+  saveStaffAccount: (
+    account: Partial<StaffAccount> & { password?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteStaffAccount: (staffId: string) => Promise<void>;
+  restoreCmsBackup: (bundle: Record<string, unknown>) => Promise<boolean>;
+  refreshAdminState: () => Promise<void>;
+  apiConfigSummary: ServerApiConfigSummary | null;
+  fetchApiConfig: () => Promise<ServerApiConfigSummary | null>;
+  saveApiConfig: (
+    payload: Record<string, unknown>
+  ) => Promise<{ ok: boolean; error?: string; config?: ServerApiConfigSummary }>;
+  testServerApiKey: (
+    target: 'gemini' | 'newsapi'
+  ) => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
+  fetchSystemDiagnostics: () => Promise<SystemDiagnosticsSnapshot | null>;
+  runSystemAction: (
+    action: 'flush_cache' | 'publish_due' | 'clear_lockouts' | 'reset_analytics'
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+
+  uploadMediaFile: (
+    file: File,
+    meta?: { title?: string; altText?: string; aspectRatio?: MediaAsset['aspectRatio'] }
+  ) => Promise<MediaAsset | null>;
   saveMediaAsset: (asset: Omit<MediaAsset, 'createdAt' | 'updatedAt'>) => Promise<void>;
   deleteMediaAsset: (assetId: string) => Promise<void>;
   saveCampaign: (campaign: Omit<AdCampaign, 'createdAt' | 'updatedAt'>) => Promise<void>;
+  deleteCampaign: (campaignId: string) => Promise<void>;
   trackCampaignClick: (campaign: AdCampaign) => Promise<void>;
+  trackCampaignImpression: (campaign: AdCampaign) => void;
   subscribeNewsletter: (email: string, frequency?: 'daily' | 'weekly' | 'breaking') => Promise<boolean>;
+  saveSubscriber: (subscriber: Partial<NewsletterSubscriberRecord> & { email: string }) => Promise<boolean>;
+  bulkUpdateSubscribers: (
+    ids: string[],
+    operation: 'activate' | 'pause' | 'unsubscribe' | 'grant_vip' | 'revoke_vip' | 'add_segment' | 'delete',
+    segment?: string
+  ) => Promise<boolean>;
+  sendSubscriberBroadcast: (payload: {
+    subject: string;
+    body: string;
+    dispatchType: SubscriberDispatchRecord['dispatchType'];
+    targetSegment?: string;
+    promoCode?: string;
+    ctaLabel?: string;
+    ctaUrl?: string;
+  }) => Promise<boolean>;
+  deleteSubscriber: (subscriberId: string) => Promise<void>;
+  saveAutomationRule: (rule: Partial<AutomationRule>) => Promise<boolean>;
+  deleteAutomationRule: (ruleId: string) => Promise<boolean>;
+  runAutomationRule: (ruleId: string) => Promise<{ ok: boolean; count?: number; error?: string }>;
+  saveSocialAccount: (account: Partial<SocialAccount>) => Promise<boolean>;
+  deleteSocialAccount: (accountId: string) => Promise<boolean>;
+  saveSocialPost: (post: Partial<SocialScheduledPost>) => Promise<boolean>;
+  deleteSocialPost: (postId: string) => Promise<boolean>;
+  publishSocialPost: (postId: string) => Promise<boolean>;
   updateUserRole: (uid: string, role: RoleName) => Promise<void>;
   fetchArticleComments: (articleId: string) => Promise<CommentItem[]>;
-  postComment: (articleId: string, content: string) => Promise<boolean>;
+  postComment: (articleId: string, content: string, website?: string) => Promise<boolean>;
   moderateComment: (articleId: string, commentId: string, status: CommentItem['status']) => Promise<void>;
+  editComment: (articleId: string, commentId: string, content: string) => Promise<boolean>;
+  deleteComment: (articleId: string, commentId: string) => Promise<boolean>;
+  bulkModerateComments: (
+    ids: string[],
+    operation: 'approved' | 'pending' | 'flagged' | 'hidden' | 'rejected' | 'removed' | 'delete'
+  ) => Promise<boolean>;
+  reportComment: (commentId: string, reason?: string) => Promise<boolean>;
+  trackShareEvent: (article: Article, channel: string) => void;
 }
 
 const NewspaperContext = createContext<NewspaperContextValue | null>(null);
@@ -187,6 +328,59 @@ function buildDefaultRoleMatrix(): RolePermissionConfig[] {
     roleName,
     ...ROLE_PERMISSIONS[roleName],
   }));
+}
+
+function detectClientDevice(): 'desktop' | 'mobile' | 'tablet' {
+  if (typeof window === 'undefined') return 'desktop';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const w = window.innerWidth || 1280;
+  if (/iPad|Tablet/i.test(ua) || (w >= 640 && w < 1024 && /Android|Mobi|Tablet/i.test(ua))) {
+    return 'tablet';
+  }
+  if (/Mobi|Android|iPhone|iPod/i.test(ua) || w < 640) {
+    return 'mobile';
+  }
+  if (w < 1024) return 'tablet';
+  return 'desktop';
+}
+
+function detectClientChannel(): string {
+  if (typeof window === 'undefined') return 'Direct';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const utm = (params.get('utm_source') || '').trim().toLowerCase();
+    if (utm) {
+      if (utm === 'x' || utm === 'twitter') return 'X (Twitter)';
+      if (utm === 'fb' || utm === 'facebook') return 'Facebook';
+      if (utm === 'linkedin' || utm === 'li') return 'LinkedIn';
+      if (utm.includes('newsletter') || utm === 'email') return 'Newsletter';
+      if (utm === 'rss') return 'RSS Wire';
+      if (utm === 'whatsapp') return 'WhatsApp';
+      return utm.charAt(0).toUpperCase() + utm.slice(1);
+    }
+    const ref = (document.referrer || '').toLowerCase();
+    if (!ref) return 'Direct';
+    if (ref.includes('google.') || ref.includes('bing.') || ref.includes('duckduckgo.') || ref.includes('yahoo.')) {
+      return 'Search';
+    }
+    if (ref.includes('twitter.') || ref.includes('t.co/') || ref.includes('x.com')) return 'X (Twitter)';
+    if (ref.includes('facebook.') || ref.includes('fb.com')) return 'Facebook';
+    if (ref.includes('linkedin.')) return 'LinkedIn';
+    if (ref.includes('youtube.') || ref.includes('youtu.be')) return 'YouTube';
+    return 'Direct';
+  } catch {
+    return 'Direct';
+  }
+}
+
+function detectClientLocale(): { clientLanguage: string; clientTimezone: string } {
+  try {
+    const clientLanguage = typeof navigator !== 'undefined' ? (navigator.language || '').slice(0, 12) : 'en';
+    const clientTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return { clientLanguage, clientTimezone };
+  } catch {
+    return { clientLanguage: 'en', clientTimezone: '' };
+  }
 }
 
 function sanitizeArticleForFirestore(
@@ -229,8 +423,12 @@ function sanitizeArticleForFirestore(
   };
 
   if (article.subtitle) payload.subtitle = clampString(article.subtitle, 320);
+  if (article.topic) payload.topic = clampString(article.topic, 80);
   if (article.videoUrl) payload.videoUrl = clampString(article.videoUrl, 600);
   if (article.audioUrl) payload.audioUrl = clampString(article.audioUrl, 600);
+  if (article.pdfUrl) payload.pdfUrl = clampString(article.pdfUrl, 600);
+  if (article.pdfTitle) payload.pdfTitle = clampString(article.pdfTitle, 140);
+  if (article.ogImageUrl) payload.ogImageUrl = clampString(article.ogImageUrl, 600);
   if (article.locationName) payload.locationName = clampString(article.locationName, 120);
   if (typeof article.lat === 'number' && !Number.isNaN(article.lat)) payload.lat = article.lat;
   if (typeof article.lng === 'number' && !Number.isNaN(article.lng)) payload.lng = article.lng;
@@ -241,10 +439,25 @@ function sanitizeArticleForFirestore(
   if (Array.isArray(article.focusKeywords) && article.focusKeywords.length > 0) {
     payload.focusKeywords = article.focusKeywords.slice(0, 10).map((k) => clampString(k, 60));
   }
+  if (Array.isArray(article.tags) && article.tags.length > 0) {
+    payload.tags = article.tags.slice(0, 15).map((tg) => clampString(tg, 48));
+  }
   if (article.aiSummary) payload.aiSummary = clampString(article.aiSummary, 1200);
   if (article.canonicalUrl) payload.canonicalUrl = clampString(article.canonicalUrl, 400);
+  if (article.schemaType) payload.schemaType = article.schemaType;
+  if (typeof article.noIndex === 'boolean') payload.noIndex = article.noIndex;
+  if (article.postFormat) payload.postFormat = article.postFormat;
+  if (article.visibility) payload.visibility = article.visibility;
+  if (typeof article.isSticky === 'boolean') payload.isSticky = article.isSticky;
+  if (typeof article.isHidden === 'boolean') payload.isHidden = article.isHidden;
+  if (typeof article.priorityRank === 'number') payload.priorityRank = Math.min(100, Math.max(1, Math.round(article.priorityRank)));
+  if (typeof article.allowComments === 'boolean') payload.allowComments = article.allowComments;
   if (article.scheduledAt) payload.scheduledAt = clampString(article.scheduledAt, 64);
   if (article.publishedAt) payload.publishedAt = clampString(article.publishedAt, 64);
+  if (article.deletedAt) payload.deletedAt = clampString(article.deletedAt, 64);
+  if (article.previousStatus && article.previousStatus !== 'trashed') {
+    payload.previousStatus = article.previousStatus;
+  }
 
   return payload;
 }
@@ -253,17 +466,67 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null); // Strictly memory-only
-  const [adminAuthStatus, setAdminAuthStatus] = useState({ envConfigured: false, claimed: false });
+  const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [staffToken, setStaffToken] = useState<string | null>(null); // Strictly memory-only
+  const [staffProfile, setStaffProfile] = useState<StaffAccount | null>(null);
+  const [adminAuthStatus, setAdminAuthStatus] = useState<{
+    envConfigured: boolean;
+    claimed: boolean;
+    usernameRequired?: boolean;
+  }>({ envConfigured: false, claimed: false, usernameRequired: false });
   const [actualRole, setActualRole] = useState<RoleName>('Guest');
   const [visualEditMode, setVisualEditMode] = useState(false);
+  const [dashboardIntent, setDashboardIntent] = useState<DashboardIntent | null>(null);
 
-  const [activeView, setActiveView] = useState<ActiveView>(() => {
+  const isSecretLoginRoute = useCallback(() => {
+    if (typeof window === 'undefined') return false;
+    const cleanPath = window.location.pathname.replace(/\.+$/, '').replace(/\/+$/, '');
+    const cleanHash = window.location.hash.replace(/^#/, '').replace(/\.+$/, '').replace(/\/+$/, '');
+    return cleanPath === '/deep/touch/mock' || cleanHash === '/deep/touch/mock';
+  }, []);
+
+  const [activeView, setActiveViewState] = useState<ActiveView>(() => {
     if (typeof window !== 'undefined') {
-      if (window.location.pathname === '/admin') return 'admin_login';
-      if (new URLSearchParams(window.location.search).get('page')) return 'page';
+      const cleanPath = window.location.pathname.replace(/\.+$/, '').replace(/\/+$/, '');
+      const cleanHash = window.location.hash.replace(/^#/, '').replace(/\.+$/, '').replace(/\/+$/, '');
+      if (cleanPath === '/deep/touch/mock' || cleanHash === '/deep/touch/mock') {
+        return 'admin_login';
+      }
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('page')) return 'page';
     }
     return 'frontpage';
   });
+
+  const setActiveView = useCallback((view: ActiveView) => {
+    setActiveViewState(view);
+    if (typeof window !== 'undefined' && view !== 'admin_login') {
+      const cleanPath = window.location.pathname.replace(/\.+$/, '').replace(/\/+$/, '');
+      if (cleanPath === '/deep/touch/mock' || window.location.hash.includes('/deep/touch/mock')) {
+        window.history.replaceState({}, '', '/');
+      } else if (view !== 'page') {
+        try {
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('page')) {
+            url.searchParams.delete('page');
+            window.history.replaceState({}, '', url.toString());
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, []);
+
+  const openCmsWorkspace = useCallback(
+    (tab: NonNullable<DashboardIntent['tab']>, options?: Omit<DashboardIntent, 'tab'>) => {
+      setDashboardIntent({ tab, ...(options || {}) });
+      setActiveView('newsroom');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [setActiveView]
+  );
+
   const [activePageSlug, setActivePageSlug] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
       return new URLSearchParams(window.location.search).get('page');
@@ -271,20 +534,35 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     return null;
   });
 
+  useEffect(() => {
+    const onHashOrPop = () => {
+      if (isSecretLoginRoute()) {
+        setActiveViewState('admin_login');
+      } else if (window.location.pathname === '/') {
+        setActiveViewState((prev) => (prev === 'admin_login' ? 'frontpage' : prev));
+      }
+    };
+    window.addEventListener('hashchange', onHashOrPop);
+    window.addEventListener('popstate', onHashOrPop);
+    return () => {
+      window.removeEventListener('hashchange', onHashOrPop);
+      window.removeEventListener('popstate', onHashOrPop);
+    };
+  }, [isSecretLoginRoute]);
+
   const [selectedCategory, setSelectedCategory] = useState<CategoryName | 'All'>('All');
+  const [selectedTopic, setSelectedTopic] = useState<string | 'All'>('All');
+  const [selectedTag, setSelectedTag] = useState<string | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [followedTopics, setFollowedTopics] = useState<CategoryName[]>(() => {
-    const valid = new Set<string>([
-      'Bangladesh National', 'Politics', 'Economy', 'Business', 'Technology',
-      'Sports', 'Entertainment', 'Education', 'International',
-    ]);
+    const valid = new Set<string>(CATEGORIES);
     try {
       const raw = localStorage.getItem('binduz_followed_topics');
       const parsed = raw ? (JSON.parse(raw) as string[]) : [];
       const filtered = parsed.filter((c) => valid.has(c)) as CategoryName[];
-      return filtered.length > 0 ? filtered : ['Bangladesh National', 'Economy', 'Technology'];
+      return filtered.length > 0 ? filtered : ['Bangladesh National', 'Share Bazar', 'Cricket'];
     } catch {
-      return ['Bangladesh National', 'Economy', 'Technology'];
+      return ['Bangladesh National', 'Share Bazar', 'Cricket'];
     }
   });
 
@@ -298,9 +576,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [activeArticle, setActiveArticle] = useState<Article | null>(null);
 
   const [remotePages, setRemotePages] = useState<CmsPage[]>([]);
-  const [serverPages, setServerPages] = useState<CmsPage[]>([]);
+  const [serverPages, setServerPages] = useState<CmsPage[]>(DEFAULT_CMS_PAGES);
   const [homepageSections, setHomepageSections] = useState<HomepageSection[]>(DEFAULT_HOMEPAGE_SECTIONS);
   const [navigationItems, setNavigationItems] = useState<NavigationItem[]>(DEFAULT_NAVIGATION_ITEMS);
+  const [managedCategories, setManagedCategories] = useState<ManagedCategory[]>(DEFAULT_MANAGED_CATEGORIES);
+  const [managedTopics, setManagedTopics] = useState<ManagedTopic[]>(DEFAULT_MANAGED_TOPICS);
+  const [managedTags, setManagedTags] = useState<ManagedTag[]>(DEFAULT_MANAGED_TAGS);
   const [rolePermissionMatrix, setRolePermissionMatrix] = useState<RolePermissionConfig[]>(
     buildDefaultRoleMatrix()
   );
@@ -330,9 +611,33 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>(LOCAL_EDITORIAL_MEDIA);
   const [campaigns, setCampaigns] = useState<AdCampaign[]>([]);
   const [staffProfiles, setStaffProfiles] = useState<UserPublicProfile[]>([]);
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [privateUsers, setPrivateUsers] = useState<Array<{ uid: string; email: string; role: RoleName }>>([]);
+  const [serverComments, setServerComments] = useState<Array<CommentItem & { articleTitle?: string }>>([]);
+  const [subscribers, setSubscribers] = useState<NewsletterSubscriberRecord[]>([]);
+  const [subscriberDispatches, setSubscriberDispatches] = useState<SubscriberDispatchRecord[]>([]);
+  const [automationRules, setAutomationRules] = useState<AutomationRule[]>([]);
+  const [automationLogs, setAutomationLogs] = useState<AutomationLogItem[]>([]);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
+  const [socialPosts, setSocialPosts] = useState<SocialScheduledPost[]>([]);
   const [serverAuditLogs, setServerAuditLogs] = useState<AuditLogItem[]>([]);
   const [firestoreAuditLogs, setFirestoreAuditLogs] = useState<AuditLogItem[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsSnapshot>({
+    daily: {},
+    articleViews: {},
+    categoryViews: {},
+    searchTerms: {},
+    totalViews: 0,
+    totalLikes: 0,
+    totalAdClicks: 0,
+    devices: { desktop: 0, mobile: 0, tablet: 0 },
+    channels: {},
+    locations: { countries: {}, regions: {}, cities: {}, languages: {}, timezones: {} },
+    conversions: { bookmarks: 0, subscribers: 0, adClicks: 0, shares: 0, comments: 0 },
+    recentEvents: [],
+  });
+  const [systemDiagnostics, setSystemDiagnostics] = useState<SystemDiagnosticsSnapshot | null>(null);
+  const [apiConfigSummary, setApiConfigSummary] = useState<ServerApiConfigSummary | null>(null);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -352,6 +657,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [selectedBureauId, setSelectedBureauId] = useState<string>(NEWS_BUREAUS[0].id);
+  const [activeBureauFilterId, setActiveBureauFilterId] = useState<string | null>(null);
   const [toastQueue, setToastQueue] = useState<Array<{ id: string; title: string; message: string }>>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [webVitals, setWebVitals] = useState<WebVitalsSnapshot>({
@@ -372,33 +678,64 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     }, 4500);
   }, []);
 
-  // Helper to obtain authorization header from either Admin Passcode token or Firebase ID token
+  // Helper to obtain authorization header from Admin Passcode token, Staff token, or Firebase ID token
   const getAuthHeader = useCallback(async (): Promise<Record<string, string>> => {
-    if (adminToken) return { Authorization: `Bearer ${adminToken}` };
+    const bearer = adminToken || staffToken;
+    if (bearer) return { Authorization: `Bearer ${bearer}` };
     if (auth.currentUser) {
       const idTok = await auth.currentUser.getIdToken();
       return { Authorization: `Bearer ${idTok}` };
     }
     return {};
-  }, [adminToken]);
+  }, [adminToken, staffToken]);
 
   const normalizeLoadedSections = useCallback((rawSections: HomepageSection[]): HomepageSection[] => {
     const deduped = new globalThis.Map<string, HomepageSection>();
     rawSections.forEach((sec) => {
-      if (sec.sectionType !== 'crawler_endpoints' && sec.id) {
-        deduped.set(sec.id, sec);
+      if (
+        sec.sectionType !== 'crawler_endpoints' &&
+        sec.sectionType !== 'sports_arena' &&
+        sec.sectionType !== 'famous_topics_hub' &&
+        sec.id
+      ) {
+        if (
+          sec.sectionType === 'markets_commodities_pulse' &&
+          (sec.title === 'Share Bazar, Coin & Gold Desk' || /Live Financial Desk/i.test(sec.title || ''))
+        ) {
+          deduped.set(sec.id, {
+            ...sec,
+            title: 'Markets & Commodities',
+            subtitle: 'Equities, FX, cryptocurrency spot quotes, and bullion rates',
+          });
+        } else {
+          deduped.set(sec.id, sec);
+        }
       }
     });
-    const cleaned = Array.from(deduped.values());
-    if (cleaned.length > 0 && !cleaned.some((sec) => sec.sectionType === 'live_news')) {
-      const liveDefault = DEFAULT_HOMEPAGE_SECTIONS.find((s) => s.sectionType === 'live_news');
-      if (liveDefault) {
-        const sorted = [...cleaned].sort((a, b) => a.orderIndex - b.orderIndex);
-        sorted.splice(1, 0, liveDefault);
-        return sorted.map((s, idx) => ({ ...s, orderIndex: idx }));
+    const sorted = Array.from(deduped.values()).sort((a, b) => a.orderIndex - b.orderIndex);
+    if (sorted.length > 0) {
+      const ensureSection = (type: HomepageSection['sectionType'], preferredIdx: number) => {
+        if (!sorted.some((s) => s.sectionType === type)) {
+          const def = DEFAULT_HOMEPAGE_SECTIONS.find((s) => s.sectionType === type);
+          if (def) sorted.splice(Math.min(preferredIdx, sorted.length), 0, def);
+        }
+      };
+      ensureSection('live_news', 1);
+      ensureSection('global_newspapers', 2);
+      ensureSection('markets_commodities_pulse', 3);
+      const latestNewsIdx = sorted.findIndex((s) => s.sectionType === 'latest_news');
+      const promoIdxInList = sorted.findIndex((s) => s.sectionType === 'custom_banner');
+      if (promoIdxInList === -1) {
+        ensureSection('custom_banner', latestNewsIdx >= 0 ? latestNewsIdx : 4);
+      } else if (latestNewsIdx >= 0 && promoIdxInList > latestNewsIdx) {
+        const promoSec = sorted[promoIdxInList];
+        if (promoSec.id === 'sec-promo-banner' && promoIdxInList <= latestNewsIdx + 2) {
+          sorted.splice(promoIdxInList, 1);
+          sorted.splice(latestNewsIdx, 0, { ...promoSec, visible: true });
+        }
       }
     }
-    return [...cleaned].sort((a, b) => a.orderIndex - b.orderIndex);
+    return sorted.map((s, idx) => ({ ...s, orderIndex: idx }));
   }, []);
 
   const normalizeLoadedNavigation = useCallback((rawNav: NavigationItem[]): NavigationItem[] => {
@@ -415,21 +752,14 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       }
     });
     const cleaned = Array.from(deduped.values());
-    const hasArticles = cleaned.some(
-      (n) => n.id === 'nav-articles' || n.label.trim().toLowerCase() === 'articles'
-    );
-    if (!hasArticles) {
-      const articlesItem = DEFAULT_NAVIGATION_ITEMS.find((n) => n.id === 'nav-articles');
-      if (articlesItem) {
-        cleaned.unshift(articlesItem);
-      }
-    }
     return [...cleaned].sort((a, b) => a.orderIndex - b.orderIndex);
   }, []);
 
   const syncServerStoreIntoState = useCallback((s: Record<string, unknown>) => {
     if (Array.isArray(s.articles)) setServerArticles(s.articles as Article[]);
-    if (Array.isArray(s.pages)) setServerPages(s.pages as CmsPage[]);
+    if (Array.isArray(s.pages) && s.pages.length > 0) {
+      setServerPages(s.pages as CmsPage[]);
+    }
     if (Array.isArray(s.homepageSections) && s.homepageSections.length > 0) {
       const normalized = normalizeLoadedSections(s.homepageSections as HomepageSection[]);
       if (normalized.length > 0) setHomepageSections(normalized);
@@ -437,6 +767,19 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     if (Array.isArray(s.navigationItems) && s.navigationItems.length > 0) {
       const normalizedNav = normalizeLoadedNavigation(s.navigationItems as NavigationItem[]);
       if (normalizedNav.length > 0) setNavigationItems(normalizedNav);
+    }
+    if (Array.isArray(s.categories) && s.categories.length > 0) {
+      setManagedCategories(
+        (s.categories as ManagedCategory[]).map((c, idx) => ({ ...c, orderIndex: idx }))
+      );
+    }
+    if (Array.isArray(s.topics) && s.topics.length > 0) {
+      setManagedTopics(
+        (s.topics as ManagedTopic[]).map((t, idx) => ({ ...t, orderIndex: idx }))
+      );
+    }
+    if (Array.isArray(s.tags) && s.tags.length > 0) {
+      setManagedTags(s.tags as ManagedTag[]);
     }
     if (Array.isArray(s.mediaAssets) && s.mediaAssets.length > 0) {
       setMediaAssets([...(s.mediaAssets as MediaAsset[]), ...LOCAL_EDITORIAL_MEDIA.filter((l) => !(s.mediaAssets as MediaAsset[]).some((m) => m.id === l.id))]);
@@ -452,9 +795,71 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         nextSet.headerCtaUrl = DEFAULT_SITE_SETTINGS.headerCtaUrl;
       }
       setSiteSettings(nextSet);
+      try {
+        if (!localStorage.getItem('binduz_lang') && nextSet.defaultLanguage && I18N_DICT[nextSet.defaultLanguage]) {
+          setLanguageState(nextSet.defaultLanguage);
+        }
+      } catch {
+        // ignore
+      }
     }
     if (Array.isArray(s.rssFeeds)) setRssFeeds(s.rssFeeds as RssFeedSource[]);
+    if (Array.isArray(s.staffAccounts)) setStaffAccounts(s.staffAccounts as StaffAccount[]);
+    if (Array.isArray(s.comments)) {
+      setServerComments(s.comments as Array<CommentItem & { articleTitle?: string }>);
+    }
+    if (Array.isArray(s.subscribers)) {
+      setSubscribers(s.subscribers as NewsletterSubscriberRecord[]);
+    }
+    if (Array.isArray(s.subscriberDispatches)) {
+      setSubscriberDispatches(s.subscriberDispatches as SubscriberDispatchRecord[]);
+    }
+    if (Array.isArray(s.automationRules)) {
+      setAutomationRules(s.automationRules as AutomationRule[]);
+    }
+    if (Array.isArray(s.automationLogs)) {
+      setAutomationLogs(s.automationLogs as AutomationLogItem[]);
+    }
+    if (Array.isArray(s.socialAccounts)) {
+      setSocialAccounts(s.socialAccounts as SocialAccount[]);
+    }
+    if (Array.isArray(s.socialPosts)) {
+      setSocialPosts(s.socialPosts as SocialScheduledPost[]);
+    }
     if (Array.isArray(s.auditLogs)) setServerAuditLogs(s.auditLogs as AuditLogItem[]);
+    if (s.analytics && typeof s.analytics === 'object') {
+      const rawA = s.analytics as Partial<AnalyticsSnapshot>;
+      setAnalytics({
+        daily: rawA.daily || {},
+        articleViews: rawA.articleViews || {},
+        categoryViews: rawA.categoryViews || {},
+        searchTerms: rawA.searchTerms || {},
+        totalViews: Number(rawA.totalViews || 0),
+        totalLikes: Number(rawA.totalLikes || 0),
+        totalAdClicks: Number(rawA.totalAdClicks || 0),
+        devices: {
+          desktop: Number(rawA.devices?.desktop || 0),
+          mobile: Number(rawA.devices?.mobile || 0),
+          tablet: Number(rawA.devices?.tablet || 0),
+        },
+        channels: rawA.channels || {},
+        locations: {
+          countries: rawA.locations?.countries || {},
+          regions: rawA.locations?.regions || {},
+          cities: rawA.locations?.cities || {},
+          languages: rawA.locations?.languages || {},
+          timezones: rawA.locations?.timezones || {},
+        },
+        conversions: {
+          bookmarks: Number(rawA.conversions?.bookmarks || 0),
+          subscribers: Number(rawA.conversions?.subscribers || 0),
+          adClicks: Number(rawA.conversions?.adClicks || rawA.totalAdClicks || 0),
+          shares: Number(rawA.conversions?.shares || 0),
+          comments: Number(rawA.conversions?.comments || 0),
+        },
+        recentEvents: Array.isArray(rawA.recentEvents) ? rawA.recentEvents : [],
+      });
+    }
   }, [normalizeLoadedSections, normalizeLoadedNavigation]);
 
   const mutateServerCms = useCallback(
@@ -477,7 +882,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     [getAuthHeader, syncServerStoreIntoState]
   );
 
-  // Live Theme CSS Variable Application
+  // Live Theme CSS Variables & Dynamic Head Metadata / Favicon / Icon / Canonical Domain Sync
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     document.documentElement.style.setProperty('--brand-primary', siteSettings.primaryColor || '#E1262D');
@@ -488,14 +893,106 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     if (siteSettings.bodyFont) {
       document.documentElement.style.setProperty('--font-sans', `'${siteSettings.bodyFont}', system-ui, sans-serif`);
     }
+
+    const safeAsset = (raw?: string): string => {
+      const val = String(raw || '').trim();
+      if (!val) return '';
+      if (val.startsWith('/') && !val.startsWith('//')) return val;
+      try {
+        const u = new URL(val);
+        return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '';
+      } catch {
+        return '';
+      }
+    };
+
+    const brandName = (siteSettings.siteName || 'BINDUZ').trim() || 'BINDUZ';
+    const tagline = (siteSettings.tagline || 'Bangladesh & International Broadsheet').trim();
+    const fullTitle = `${brandName} — ${tagline}`;
+    if (activeView !== 'page') {
+      document.title = activeArticle ? `${activeArticle.title} | ${brandName}` : fullTitle;
+    }
+
+    const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.querySelector(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const desc =
+      activeArticle?.seoDescription ||
+      activeArticle?.excerpt ||
+      siteSettings.footerBio ||
+      tagline;
+    upsertMeta('name', 'description', desc);
+    upsertMeta('property', 'og:site_name', brandName);
+    upsertMeta('property', 'og:title', activeArticle ? `${activeArticle.title} | ${brandName}` : fullTitle);
+    upsertMeta('property', 'og:description', desc);
+    upsertMeta('name', 'theme-color', siteSettings.primaryColor || '#E1262D');
+    upsertMeta('name', 'apple-mobile-web-app-title', brandName);
+
+    const faviconHref = safeAsset(siteSettings.faviconUrl) || safeAsset(siteSettings.siteIconUrl) || '/icon.svg';
+    const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
+    if (iconLinks.length > 0) {
+      iconLinks.forEach((lnk) => {
+        lnk.setAttribute('href', faviconHref);
+        if (faviconHref.endsWith('.svg')) lnk.setAttribute('type', 'image/svg+xml');
+        else if (faviconHref.endsWith('.ico')) lnk.setAttribute('type', 'image/x-icon');
+        else lnk.removeAttribute('type');
+      });
+    } else {
+      const lnk = document.createElement('link');
+      lnk.setAttribute('rel', 'icon');
+      lnk.setAttribute('href', faviconHref);
+      document.head.appendChild(lnk);
+    }
+
+    const touchHref = safeAsset(siteSettings.siteIconUrl) || safeAsset(siteSettings.faviconUrl) || '/apple-touch-icon.png';
+    let touchEl = document.querySelector('link[rel="apple-touch-icon"]');
+    if (!touchEl) {
+      touchEl = document.createElement('link');
+      touchEl.setAttribute('rel', 'apple-touch-icon');
+      document.head.appendChild(touchEl);
+    }
+    touchEl.setAttribute('href', touchHref);
+
+    const canonicalRoot =
+      safeAsset(siteSettings.primaryDomain) ||
+      safeAsset(siteSettings.seoSettings?.canonicalBaseUrl) ||
+      window.location.origin;
+    let canonEl = document.querySelector('link[rel="canonical"]');
+    if (!canonEl) {
+      canonEl = document.createElement('link');
+      canonEl.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonEl);
+    }
+    canonEl.setAttribute(
+      'href',
+      activeArticle
+        ? `${canonicalRoot.replace(/\/+$/, '')}/?article=${encodeURIComponent(activeArticle.slug)}`
+        : `${canonicalRoot.replace(/\/+$/, '')}/`
+    );
+
     try {
       localStorage.setItem('binduz_theme', darkMode ? 'dark' : 'light');
     } catch {
       // ignore
     }
-  }, [darkMode, siteSettings]);
+  }, [darkMode, siteSettings, activeArticle, activeView]);
 
   const toggleDarkMode = useCallback(() => setDarkMode((d) => !d), []);
+
+  const isRtl = language === 'ar';
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.lang = language;
+    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+  }, [language, isRtl]);
 
   const setLanguage = useCallback(
     (lang: LanguageCode) => {
@@ -596,24 +1093,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     void testConnection();
     void refreshLiveNews(false);
 
-    // Automatic 90-second live national & international news polling while tab is visible
-    const autoPoll = setInterval(() => {
-      if (typeof document === 'undefined' || !document.hidden) {
-        void refreshLiveNews(true);
-      }
-    }, 90_000);
-
     const onVisibilityChange = () => {
       if (!document.hidden) {
         void refreshLiveNews(false);
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
-
-    fetch('/api/admin/auth-status')
-      .then((r) => r.json())
-      .then((status) => setAdminAuthStatus(status))
-      .catch(() => {});
 
     fetch('/api/cms/state')
       .then((r) => r.json())
@@ -635,24 +1120,87 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {});
 
+    try {
+      if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('binduz_pv_tracked')) {
+        sessionStorage.setItem('binduz_pv_tracked', '1');
+        fetch('/api/analytics/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'page_view',
+            device: detectClientDevice(),
+            channel: detectClientChannel(),
+            ...detectClientLocale(),
+            label: 'Frontpage session',
+          }),
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore sessionStorage constraints
+    }
+
     return () => {
-      clearInterval(autoPoll);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [refreshLiveNews, syncServerStoreIntoState]);
+
+  // Query admin auth status ONLY when the stealth route / portal is opened
+  useEffect(() => {
+    if (activeView !== 'admin_login' && !isSecretLoginRoute()) return;
+    fetch('/api/admin/auth-status')
+      .then((r) => r.json())
+      .then((status) => setAdminAuthStatus(status))
+      .catch(() => {});
+  }, [activeView, isSecretLoginRoute]);
+
+  // Configurable Live Wire Polling Interval
+  useEffect(() => {
+    const intervalSec =
+      typeof siteSettings.livePollingIntervalSec === 'number'
+        ? siteSettings.livePollingIntervalSec
+        : 90;
+    if (intervalSec <= 0) return;
+    const autoPoll = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void refreshLiveNews(true);
+      }
+    }, Math.max(30, intervalSec) * 1000);
+    return () => clearInterval(autoPoll);
+  }, [siteSettings.livePollingIntervalSec, refreshLiveNews]);
+
+  // Debounced Search Query Analytics Telemetry
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    const timer = setTimeout(() => {
+      fetch('/api/analytics/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'search_query',
+          query: q,
+          device: detectClientDevice(),
+          channel: detectClientChannel(),
+          label: q,
+        }),
+      }).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Firebase Auth & Profile Bootstrap
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       setUser(fbUser);
       if (!fbUser) {
-        if (!adminToken) setActualRole('Guest');
+        if (!adminToken && !staffToken) setActualRole('Guest');
         setAuthReady(true);
         return;
       }
 
       const isSuperAdminEmail = fbUser.email === SUPER_ADMIN_EMAIL && fbUser.emailVerified;
       const initialRole: RoleName = isSuperAdminEmail ? 'Super Admin' : 'Registered User';
+      let resolvedRole: RoleName = initialRole;
 
       try {
         const privRef = doc(db, 'users_private', fbUser.uid);
@@ -668,18 +1216,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-          setActualRole(initialRole);
         } else {
           const data = privSnap.data();
           const role = (data.role as RoleName) || initialRole;
-          setActualRole(isSuperAdminEmail ? 'Super Admin' : role);
+          resolvedRole = isSuperAdminEmail ? 'Super Admin' : role;
         }
 
         const pubSnap = await getDoc(pubRef);
-        const resolvedRole = isSuperAdminEmail
-          ? 'Super Admin'
-          : ((privSnap.exists() ? (privSnap.data().role as RoleName) : initialRole) || 'Registered User');
-
         if (!pubSnap.exists()) {
           await setDoc(pubRef, {
             uid: fbUser.uid,
@@ -692,32 +1235,202 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         console.error('Auth profile sync warning:', err);
-        setActualRole(isSuperAdminEmail ? 'Super Admin' : 'Registered User');
-      } finally {
-        setAuthReady(true);
+        resolvedRole = isSuperAdminEmail ? 'Super Admin' : 'Registered User';
       }
+
+      // Check server staff registry for Firebase email-matched staff roles if not already Super Admin
+      if (!isSuperAdminEmail) {
+        try {
+          const idTok = await fbUser.getIdToken();
+          const sessResp = await fetch('/api/staff/session', {
+            headers: { Authorization: `Bearer ${idTok}` },
+          });
+          if (sessResp.ok) {
+            const sessData = await sessResp.json();
+            if (
+              sessData?.role &&
+              sessData.role !== 'Guest' &&
+              sessData.role !== 'Registered User' &&
+              ROLE_PERMISSIONS[sessData.role as RoleName]
+            ) {
+              resolvedRole = sessData.role as RoleName;
+            }
+          }
+        } catch {
+          // keep Firestore-resolved role
+        }
+      }
+
+      if (!adminToken && !staffProfile) {
+        setActualRole(resolvedRole);
+      }
+      setAuthReady(true);
     });
 
     return () => unsub();
-  }, [language, adminToken]);
+  }, [language, adminToken, staffToken, staffProfile]);
 
   const isBootstrappedSuperAdmin = Boolean(user?.email === SUPER_ADMIN_EMAIL && user?.emailVerified);
-  const effectiveRole: RoleName = adminToken ? 'Super Admin' : actualRole;
-  const isStaffAuthenticated = Boolean(adminToken || (user && ROLE_PERMISSIONS[actualRole]?.canAccessNewsroom));
+  const effectiveRole: RoleName = adminToken
+    ? 'Super Admin'
+    : staffProfile
+      ? staffProfile.role
+      : actualRole;
+
+  const permissions: RolePermissionSet = useMemo(() => {
+    const custom = rolePermissionMatrix.find((r) => r.roleName === effectiveRole);
+    if (custom) return custom;
+    return ROLE_PERMISSIONS[effectiveRole] || ROLE_PERMISSIONS.Guest;
+  }, [rolePermissionMatrix, effectiveRole]);
+
+  const isStaffAuthenticated = Boolean(
+    adminToken ||
+      (staffToken && permissions.canAccessNewsroom) ||
+      (user && permissions.canAccessNewsroom)
+  );
+
+  const refreshAdminState = useCallback(async () => {
+    const headers = await getAuthHeader();
+    if (!headers.Authorization) return;
+    try {
+      const resp = await fetch('/api/cms/admin-state', { headers });
+      if (resp.ok) {
+        const store = await resp.json();
+        syncServerStoreIntoState(store);
+      }
+    } catch {
+      // ignore
+    }
+  }, [getAuthHeader, syncServerStoreIntoState]);
+
+  const fetchSystemDiagnostics = useCallback(async (): Promise<SystemDiagnosticsSnapshot | null> => {
+    const headers = await getAuthHeader();
+    if (!headers.Authorization) return null;
+    try {
+      const resp = await fetch('/api/system/diagnostics', { headers });
+      if (!resp.ok) return null;
+      const diag = (await resp.json()) as SystemDiagnosticsSnapshot;
+      setSystemDiagnostics(diag);
+      return diag;
+    } catch {
+      return null;
+    }
+  }, [getAuthHeader]);
+
+  const runSystemAction = useCallback(
+    async (
+      action: 'flush_cache' | 'publish_due' | 'clear_lockouts' | 'reset_analytics'
+    ): Promise<{ ok: boolean; message?: string; error?: string }> => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) return { ok: false, error: 'Authentication required.' };
+      try {
+        const resp = await fetch('/api/system/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ action }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          pushToast('System Action Failed', data.error || 'Unable to execute system control.');
+          return { ok: false, error: data.error || 'Unable to execute system control.' };
+        }
+        if (data.store) syncServerStoreIntoState(data.store);
+        if (action === 'flush_cache') {
+          await refreshLiveNews(true);
+        }
+        void fetchSystemDiagnostics();
+        pushToast('System Control Applied', data.message || 'Operation completed.');
+        return { ok: true, message: data.message };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Network error.';
+        pushToast('System Error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [getAuthHeader, syncServerStoreIntoState, refreshLiveNews, fetchSystemDiagnostics, pushToast]
+  );
+
+  const fetchApiConfig = useCallback(async (): Promise<ServerApiConfigSummary | null> => {
+    const headers = await getAuthHeader();
+    if (!headers.Authorization) return null;
+    try {
+      const resp = await fetch('/api/system/api-config', { headers });
+      if (!resp.ok) return null;
+      const cfg = (await resp.json()) as ServerApiConfigSummary;
+      setApiConfigSummary(cfg);
+      return cfg;
+    } catch {
+      return null;
+    }
+  }, [getAuthHeader]);
+
+  const saveApiConfig = useCallback(
+    async (
+      payload: Record<string, unknown>
+    ): Promise<{ ok: boolean; error?: string; config?: ServerApiConfigSummary }> => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) return { ok: false, error: 'Authentication required.' };
+      try {
+        const resp = await fetch('/api/system/api-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          pushToast('API & Domain Config Error', data.error || 'Unable to update configuration.');
+          return { ok: false, error: data.error || 'Unable to update configuration.' };
+        }
+        if (data.config) setApiConfigSummary(data.config as ServerApiConfigSummary);
+        if (data.store) syncServerStoreIntoState(data.store);
+        pushToast('API & Domain Settings Updated', 'Server configuration saved securely.');
+        return { ok: true, config: data.config as ServerApiConfigSummary };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Network error.';
+        pushToast('Configuration Error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [getAuthHeader, syncServerStoreIntoState, pushToast]
+  );
+
+  const testServerApiKey = useCallback(
+    async (
+      target: 'gemini' | 'newsapi'
+    ): Promise<{ ok: boolean; message: string; latencyMs?: number }> => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        return { ok: false, message: 'Administrator authorization required.' };
+      }
+      try {
+        const resp = await fetch('/api/system/test-api-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ target }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        return {
+          ok: Boolean(data.ok),
+          message: String(data.message || data.error || 'Verification completed.'),
+          latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Network error.',
+        };
+      }
+    },
+    [getAuthHeader]
+  );
 
   // Fetch full Server Admin CMS state when staff/admin authenticates
   useEffect(() => {
     if (!isStaffAuthenticated) return;
-    getAuthHeader().then((headers) => {
-      if (!headers.Authorization) return;
-      fetch('/api/cms/admin-state', { headers })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((store) => {
-          if (store) syncServerStoreIntoState(store);
-        })
-        .catch(() => {});
-    });
-  }, [isStaffAuthenticated, getAuthHeader, syncServerStoreIntoState]);
+    void refreshAdminState();
+    void fetchSystemDiagnostics();
+    void fetchApiConfig();
+  }, [isStaffAuthenticated, refreshAdminState, fetchSystemDiagnostics, fetchApiConfig]);
 
   // Firestore Real-Time Listeners (Articles, Pages, Homepage Sections, Nav, Role Permissions, Settings)
   useEffect(() => {
@@ -831,7 +1544,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     const unsubSettings = onSnapshot(
       doc(db, 'settings', 'global'),
       (snap) => {
-        if (snap.exists()) setSiteSettings({ ...DEFAULT_SITE_SETTINGS, ...(snap.data() as SiteSettings) });
+        if (snap.exists()) {
+          setSiteSettings((prev) => ({
+            ...DEFAULT_SITE_SETTINGS,
+            ...prev,
+            ...(snap.data() as SiteSettings),
+          }));
+        }
       },
       () => {}
     );
@@ -936,15 +1655,45 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const publishedArticles = useMemo(() => {
     const now = Date.now();
-    return articles.filter((a) => {
-      if (a.status === 'published') return true;
-      if (a.status === 'scheduled' && a.scheduledAt) {
-        const ts = Date.parse(a.scheduledAt);
-        return !Number.isNaN(ts) && ts <= now;
-      }
-      return false;
-    });
-  }, [articles]);
+    const weights = siteSettings.seoSettings?.rankingWeights || {
+      breakingBoost: 45,
+      trendingBoost: 30,
+      featuredBoost: 25,
+      editorsPickBoost: 15,
+      stickyBoost: 100,
+      recencyDecayHours: 24,
+    };
+    const decayRate = 24 / Math.max(6, Number(weights.recencyDecayHours || 24));
+
+    const scoreArticle = (a: Article) => {
+      const ts = Date.parse(a.publishedAt || '') || now - 86400000;
+      const ageHours = Math.max(0, (now - ts) / 3600000);
+      const priorityDelta = ((typeof a.priorityRank === 'number' ? a.priorityRank : 50) - 50) * 0.6;
+      return (
+        (a.isSticky ? weights.stickyBoost + 1000 : 0) +
+        priorityDelta +
+        (a.isBreaking ? weights.breakingBoost : 0) +
+        (a.isTrending ? weights.trendingBoost : 0) +
+        (a.isFeatured ? weights.featuredBoost : 0) +
+        (a.isEditorsPick ? weights.editorsPickBoost : 0) -
+        ageHours * decayRate
+      );
+    };
+
+    return articles
+      .filter((a) => {
+        if (a.isHidden || a.status === 'trashed') return false;
+        if (a.visibility === 'private' && !isStaffAuthenticated) return false;
+        if (a.visibility === 'members' && !user && !isStaffAuthenticated) return false;
+        if (a.status === 'published') return true;
+        if (a.status === 'scheduled' && a.scheduledAt) {
+          const ts = Date.parse(a.scheduledAt);
+          return !Number.isNaN(ts) && ts <= now;
+        }
+        return false;
+      })
+      .sort((a, b) => scoreArticle(b) - scoreArticle(a));
+  }, [articles, siteSettings.seoSettings?.rankingWeights, isStaffAuthenticated, user]);
 
   const pages = useMemo(() => {
     const map = new globalThis.Map<string, CmsPage>();
@@ -975,35 +1724,58 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     }
   }, [articles]);
 
-  // Dynamic Permissions Lookup (combines default matrix with custom editable Firestore overrides)
-  const permissions: RolePermissionSet = useMemo(() => {
-    const custom = rolePermissionMatrix.find((r) => r.roleName === effectiveRole);
-    if (custom) return custom;
-    return ROLE_PERMISSIONS[effectiveRole];
-  }, [rolePermissionMatrix, effectiveRole]);
-
-  const signInWithGoogle = useCallback(async () => {
-    try {
-      await signInWithPopup(auth, googleAuthProvider);
-      pushToast('Signed In', 'Authenticated with Google account.');
-    } catch (err) {
-      pushToast('Sign In Notice', err instanceof Error ? err.message : 'Sign-in cancelled.');
-    }
-  }, [pushToast]);
+  const loginUnified = useCallback(
+    async (identifier: string, secret: string) => {
+      try {
+        const resp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, secret }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) return { ok: false, error: data.error || 'Authentication failed.' };
+        if (data.mode === 'admin') {
+          setStaffToken(null);
+          setStaffProfile(null);
+          setAdminToken(data.token);
+          setAdminUsername(data.username || identifier.trim());
+          setActualRole('Super Admin');
+          pushToast('Super Admin Authenticated', 'Unlocked full Binduz Editorial CMS & Newsroom controls.');
+        } else {
+          setAdminToken(null);
+          setAdminUsername(null);
+          setStaffToken(data.token);
+          setStaffProfile(data.account as StaffAccount);
+          setActualRole((data.account?.role as RoleName) || 'Writer');
+          pushToast(
+            'Staff Session Active',
+            `Signed in as ${data.account?.name || identifier} (${data.account?.role || 'Staff'}).`
+          );
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+      }
+    },
+    [pushToast]
+  );
 
   const loginWithAdminPasscode = useCallback(
-    async (passcode: string) => {
+    async (passcode: string, username?: string) => {
       try {
         const resp = await fetch('/api/admin/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ passcode }),
+          body: JSON.stringify({ passcode, ...(username ? { username } : {}) }),
         });
         const data = await resp.json();
         if (!resp.ok) return { ok: false, error: data.error || 'Authentication failed.' };
+        setStaffToken(null);
+        setStaffProfile(null);
         setAdminToken(data.token);
+        setAdminUsername(data.username || username || null);
         setActualRole('Super Admin');
-        pushToast('Admin Authenticated', 'Unlocked full WordPress-style CMS & Newsroom controls.');
+        pushToast('Admin Authenticated', 'Unlocked full Binduz Editorial CMS & Newsroom controls.');
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
@@ -1013,19 +1785,26 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   );
 
   const claimAdminPasscode = useCallback(
-    async (passcode: string) => {
+    async (passcode: string, username?: string) => {
       try {
         const resp = await fetch('/api/admin/claim', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ passcode }),
+          body: JSON.stringify({ passcode, ...(username ? { username } : {}) }),
         });
         const data = await resp.json();
         if (!resp.ok) return { ok: false, error: data.error || 'Unable to claim admin passcode.' };
+        setStaffToken(null);
+        setStaffProfile(null);
         setAdminToken(data.token);
-        setAdminAuthStatus({ envConfigured: false, claimed: true });
+        setAdminUsername(data.username || username || null);
+        setAdminAuthStatus({
+          envConfigured: false,
+          claimed: true,
+          usernameRequired: Boolean(username && username.trim()),
+        });
         setActualRole('Super Admin');
-        pushToast('Admin Passcode Claimed', 'Your private admin credential is now active.');
+        pushToast('Admin Credentials Claimed', 'Your private admin credentials are now active.');
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
@@ -1034,8 +1813,76 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     [pushToast]
   );
 
+  const loginWithStaffCredentials = useCallback(
+    async (email: string, password: string) => {
+      try {
+        const resp = await fetch('/api/staff/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) return { ok: false, error: data.error || 'Staff sign-in failed.' };
+        setAdminToken(null);
+        setAdminUsername(null);
+        setStaffToken(data.token);
+        setStaffProfile(data.account as StaffAccount);
+        setActualRole((data.account?.role as RoleName) || 'Writer');
+        pushToast(
+          'Staff Session Active',
+          `Signed in as ${data.account?.name || email} (${data.account?.role || 'Staff'}).`
+        );
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+      }
+    },
+    [pushToast]
+  );
+
+  const changeStaffPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!staffToken) {
+        return { ok: false, error: 'Active staff credential session required.' };
+      }
+      try {
+        const resp = await fetch('/api/staff/change-password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${staffToken}`,
+          },
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          return { ok: false, error: data.error || 'Could not update password.' };
+        }
+        pushToast('Password Updated', 'Your staff credential password has been updated.');
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+      }
+    },
+    [staffToken, pushToast]
+  );
+
   const signOut = useCallback(async () => {
     setAdminToken(null);
+    setAdminUsername(null);
+    setStaffToken(null);
+    setStaffProfile(null);
+    setStaffAccounts([]);
+    setServerComments([]);
+    setSubscribers([]);
+    setSubscriberDispatches([]);
+    setAutomationRules([]);
+    setAutomationLogs([]);
+    setSocialAccounts([]);
+    setSocialPosts([]);
+    setServerAuditLogs([]);
+    setApiConfigSummary(null);
+    setSystemDiagnostics(null);
     setVisualEditMode(false);
     if (auth.currentUser) {
       await firebaseSignOut(auth);
@@ -1054,7 +1901,27 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-  }, []);
+  }, [setActiveView]);
+
+  const goHome = useCallback(() => {
+    setSearchQuery('');
+    setSelectedCategory('All');
+    setSelectedTopic('All');
+    setSelectedTag('All');
+    setActiveBureauFilterId(null);
+    setActivePageSlug(null);
+    setActiveArticle(null);
+    setBookmarksDrawerOpen(false);
+    setActiveView('frontpage');
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState({}, '', '/');
+      } catch {
+        // ignore
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [setActiveView]);
 
   const logAudit = useCallback(
     async (action: string, targetType: string, targetId: string, details?: string) => {
@@ -1087,6 +1954,56 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    const device = detectClientDevice();
+    const channel = detectClientChannel();
+    fetch('/api/analytics/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'article_view',
+        articleId: article.id,
+        category: article.category,
+        device,
+        channel,
+        ...detectClientLocale(),
+        label: article.title.slice(0, 90),
+      }),
+    }).catch(() => {});
+
+    setAnalytics((prev) => ({
+      ...prev,
+      totalViews: prev.totalViews + 1,
+      articleViews: {
+        ...prev.articleViews,
+        [article.id]: (prev.articleViews[article.id] || 0) + 1,
+      },
+      categoryViews: {
+        ...prev.categoryViews,
+        [article.category]: (prev.categoryViews[article.category] || 0) + 1,
+      },
+      devices: {
+        desktop: (prev.devices?.desktop || 0) + (device === 'desktop' ? 1 : 0),
+        mobile: (prev.devices?.mobile || 0) + (device === 'mobile' ? 1 : 0),
+        tablet: (prev.devices?.tablet || 0) + (device === 'tablet' ? 1 : 0),
+      },
+      channels: {
+        ...(prev.channels || {}),
+        [channel]: ((prev.channels || {})[channel] || 0) + 1,
+      },
+      recentEvents: [
+        {
+          id: `evt-local-${Date.now()}`,
+          type: 'article_view',
+          label: article.title.slice(0, 90),
+          category: article.category,
+          channel,
+          device,
+          createdAt: new Date().toISOString(),
+        },
+        ...(prev.recentEvents || []),
+      ].slice(0, 40),
+    }));
+
     if (article.status === 'published' && !article.id.startsWith('live-')) {
       updateDoc(doc(db, 'articles', article.id), {
         views: increment(1),
@@ -1116,7 +2033,19 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       const exists = bookmarks.some((b) => b.articleId === article.id);
       const nextLocal = exists
         ? bookmarks.filter((b) => b.articleId !== article.id)
-        : [{ articleId: article.id, title: article.title, category: article.category, imageUrl: article.imageUrl }, ...bookmarks];
+        : [
+            {
+              articleId: article.id,
+              title: article.title,
+              category: article.category,
+              imageUrl: article.imageUrl,
+              sourceUrl: article.sourceUrl,
+              sourceName: article.sourceName || article.authorName,
+              excerpt: article.excerpt,
+              displayDate: article.displayDate,
+            },
+            ...bookmarks,
+          ];
       setBookmarks(nextLocal);
       try {
         localStorage.setItem('binduz_bookmarks', JSON.stringify(nextLocal));
@@ -1143,7 +2072,55 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           // local fallback retained for live wire dispatches
         }
       }
+      if (!exists) {
+        fetch('/api/analytics/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'article_bookmark',
+            articleId: article.id,
+            category: article.category,
+            device: detectClientDevice(),
+            channel: detectClientChannel(),
+            label: article.title.slice(0, 90),
+          }),
+        }).catch(() => {});
+        setAnalytics((prev) => ({
+          ...prev,
+          conversions: {
+            bookmarks: (prev.conversions?.bookmarks || 0) + 1,
+            subscribers: prev.conversions?.subscribers || 0,
+            adClicks: prev.conversions?.adClicks || 0,
+            shares: prev.conversions?.shares || 0,
+            comments: prev.conversions?.comments || 0,
+          },
+        }));
+      }
       pushToast(exists ? 'Bookmark Removed' : 'Story Saved', article.title.slice(0, 72));
+    },
+    [bookmarks, user, pushToast]
+  );
+
+  const removeBookmarkById = useCallback(
+    async (articleId: string) => {
+      const target = bookmarks.find((b) => b.articleId === articleId);
+      const nextLocal = bookmarks.filter((b) => b.articleId !== articleId);
+      setBookmarks(nextLocal);
+      try {
+        localStorage.setItem('binduz_bookmarks', JSON.stringify(nextLocal));
+      } catch {
+        // ignore
+      }
+      if (user) {
+        try {
+          await deleteDoc(doc(db, 'users_private', user.uid, 'bookmarks', articleId));
+        } catch {
+          // ignore
+        }
+      }
+      if (target) {
+        pushToast('Bookmark Removed', target.title.slice(0, 72));
+      }
     },
     [bookmarks, user, pushToast]
   );
@@ -1158,6 +2135,19 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore
       }
+      fetch('/api/analytics/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'article_like',
+          articleId: article.id,
+          category: article.category,
+          delta: liked ? -1 : 1,
+          device: detectClientDevice(),
+          channel: detectClientChannel(),
+          label: article.title.slice(0, 90),
+        }),
+      }).catch(() => {});
       if (article.status === 'published') {
         updateDoc(doc(db, 'articles', article.id), {
           likesCount: increment(liked ? -1 : 1),
@@ -1172,13 +2162,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const saveArticle = useCallback(
     async (draft: Partial<Article>, isNew = false, changeSummary = 'Editorial save'): Promise<Article | null> => {
       if (!isStaffAuthenticated) {
-        pushToast('Staff Login Required', 'Sign in via Staff Portal or Google Account to save stories.');
+        pushToast('Staff Login Required', 'Sign in via the Staff & Admin Login Portal to save stories.');
         return null;
       }
       const id = sanitizeId(draft.id || `story-${Date.now()}`);
-      const authorId = user?.uid || 'admin-desk';
+      const authorId = user?.uid || staffProfile?.id || 'admin-desk';
       const authorName = clampString(
-        draft.authorName || user?.displayName || 'Editorial Desk',
+        draft.authorName || staffProfile?.name || user?.displayName || 'Editorial Desk',
         80
       );
 
@@ -1190,12 +2180,24 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         excerpt: clampString(draft.excerpt || draft.title || 'Editorial summary pending.', 600),
         content: clampString(draft.content || draft.excerpt || 'Full editorial dispatch.', 30000),
         category: (draft.category || 'Bangladesh National') as CategoryName,
+        topic: draft.topic ? clampString(draft.topic, 80) : undefined,
         status: (draft.status || 'draft') as ArticleStatus,
+        postFormat: draft.postFormat || 'standard',
+        visibility: draft.visibility || 'public',
+        isSticky: Boolean(draft.isSticky),
+        priorityRank:
+          typeof draft.priorityRank === 'number'
+            ? Math.min(100, Math.max(1, Math.round(draft.priorityRank)))
+            : 50,
+        allowComments: draft.allowComments ?? true,
         authorId,
         authorName,
         imageUrl: clampString(draft.imageUrl || '/src/assets/images/hero_climate_desk_1795430987467.jpg', 600),
+        ogImageUrl: draft.ogImageUrl ? clampString(draft.ogImageUrl, 600) : undefined,
         videoUrl: draft.videoUrl ? clampString(draft.videoUrl, 600) : undefined,
         audioUrl: draft.audioUrl ? clampString(draft.audioUrl, 600) : undefined,
+        pdfUrl: draft.pdfUrl ? clampString(draft.pdfUrl, 600) : undefined,
+        pdfTitle: draft.pdfTitle ? clampString(draft.pdfTitle, 140) : undefined,
         locationName: draft.locationName ? clampString(draft.locationName, 120) : 'Dhaka, Bangladesh',
         lat: typeof draft.lat === 'number' ? draft.lat : 23.8103,
         lng: typeof draft.lng === 'number' ? draft.lng : 90.4125,
@@ -1212,8 +2214,11 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         seoTitle: draft.seoTitle,
         seoDescription: draft.seoDescription,
         focusKeywords: draft.focusKeywords,
+        tags: Array.isArray(draft.tags) ? draft.tags.slice(0, 12) : undefined,
         aiSummary: draft.aiSummary,
         canonicalUrl: draft.canonicalUrl,
+        schemaType: draft.schemaType || 'NewsArticle',
+        noIndex: Boolean(draft.noIndex),
         language: draft.language || 'en',
         scheduledAt: draft.scheduledAt,
         publishedAt:
@@ -1276,6 +2281,79 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       );
     },
     [saveArticle]
+  );
+
+  const toggleHideArticle = useCallback(
+    async (article: Article) => {
+      if (!isStaffAuthenticated) return;
+      const nextHidden = !Boolean(article.isHidden);
+      await mutateServerCms('toggle_hide_article', { id: article.id, isHidden: nextHidden });
+      if (user) {
+        updateDoc(doc(db, 'articles', article.id), {
+          isHidden: nextHidden,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+      pushToast(
+        nextHidden ? 'Post Hidden' : 'Post Unhidden',
+        `${article.title.slice(0, 48)} ${nextHidden ? 'hidden from public site' : 'restored to public feeds'}.`
+      );
+    },
+    [isStaffAuthenticated, user, mutateServerCms, pushToast]
+  );
+
+  const softDeleteArticle = useCallback(
+    async (article: Article) => {
+      if (!isStaffAuthenticated) return;
+      await mutateServerCms('soft_delete_article', { id: article.id });
+      if (user) {
+        updateDoc(doc(db, 'articles', article.id), {
+          status: 'trashed',
+          deletedAt: new Date().toISOString(),
+          previousStatus: article.status === 'trashed' ? 'draft' : article.status,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+      pushToast('Moved to Trash', `${article.title.slice(0, 48)} moved to Trash.`);
+    },
+    [isStaffAuthenticated, user, mutateServerCms, pushToast]
+  );
+
+  const restoreArticle = useCallback(
+    async (article: Article) => {
+      if (!isStaffAuthenticated) return;
+      await mutateServerCms('restore_article', { id: article.id });
+      const restoredStatus =
+        article.previousStatus && article.previousStatus !== 'trashed' ? article.previousStatus : 'draft';
+      if (user) {
+        updateDoc(doc(db, 'articles', article.id), {
+          status: restoredStatus,
+          isHidden: false,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+      pushToast('Post Restored', `${article.title.slice(0, 48)} restored (${restoredStatus}).`);
+    },
+    [isStaffAuthenticated, user, mutateServerCms, pushToast]
+  );
+
+  const bulkUpdateArticles = useCallback(
+    async (
+      ids: string[],
+      operation: 'publish' | 'draft' | 'archive' | 'hide' | 'unhide' | 'trash' | 'restore' | 'delete'
+    ) => {
+      if (!isStaffAuthenticated || ids.length === 0) return;
+      try {
+        await mutateServerCms('bulk_articles', { ids, operation });
+        pushToast(
+          'Bulk Action Applied',
+          `Updated ${ids.length} dispatch${ids.length === 1 ? '' : 'es'} (${operation}).`
+        );
+      } catch (err) {
+        pushToast('Bulk Action Error', err instanceof Error ? err.message : 'Operation denied.');
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
   );
 
   const deleteArticle = useCallback(
@@ -1344,9 +2422,19 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         status: pageDraft.status || 'draft',
         showInHeader: Boolean(pageDraft.showInHeader),
         showInFooter: Boolean(pageDraft.showInFooter),
-        blocks: Array.isArray(pageDraft.blocks) ? pageDraft.blocks.slice(0, 25) : [],
+        blocks: Array.isArray(pageDraft.blocks) ? pageDraft.blocks.slice(0, 35) : [],
         seoTitle: pageDraft.seoTitle ? clampString(pageDraft.seoTitle, 120) : undefined,
         seoDescription: pageDraft.seoDescription ? clampString(pageDraft.seoDescription, 240) : undefined,
+        ogImageUrl: pageDraft.ogImageUrl ? clampString(pageDraft.ogImageUrl, 600) : undefined,
+        canonicalUrl: pageDraft.canonicalUrl ? clampString(pageDraft.canonicalUrl, 400) : undefined,
+        focusKeywords: Array.isArray(pageDraft.focusKeywords)
+          ? pageDraft.focusKeywords.slice(0, 12)
+          : undefined,
+        noIndex: Boolean(pageDraft.noIndex),
+        rankingPriority:
+          typeof pageDraft.rankingPriority === 'number'
+            ? Math.min(100, Math.max(1, Math.round(pageDraft.rankingPriority)))
+            : 50,
         authorId,
         authorName,
         scheduledAt: pageDraft.scheduledAt,
@@ -1500,9 +2588,21 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const saveSiteSettings = useCallback(
     async (partial: Partial<SiteSettings>) => {
       if (!isStaffAuthenticated) return;
+      const domainCandidate =
+        typeof partial.primaryDomain === 'string'
+          ? partial.primaryDomain.trim()
+          : typeof partial.seoSettings?.canonicalBaseUrl === 'string'
+            ? partial.seoSettings.canonicalBaseUrl.trim()
+            : siteSettings.primaryDomain || siteSettings.seoSettings?.canonicalBaseUrl || '';
       const merged: SiteSettings = {
         ...siteSettings,
         ...partial,
+        primaryDomain: domainCandidate,
+        seoSettings: {
+          ...(siteSettings.seoSettings || {}),
+          ...(partial.seoSettings || {}),
+          canonicalBaseUrl: domainCandidate,
+        },
         updatedBy: user?.uid || 'admin-desk',
       };
       setSiteSettings(merged);
@@ -1514,8 +2614,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             siteName: clampString(merged.siteName, 80, 'BINDUZ'),
             tagline: clampString(merged.tagline || '', 180),
             brandMarkText: clampString(merged.brandMarkText || 'B', 4),
+            siteIconUrl: clampString(merged.siteIconUrl || '', 600),
+            faviconUrl: clampString(merged.faviconUrl || '', 600),
+            primaryDomain: clampString(merged.primaryDomain || '', 240),
             headerCtaLabel: clampString(merged.headerCtaLabel || 'Listen Live', 40),
             headerCtaUrl: clampString(merged.headerCtaUrl || 'section:audio_news', 200),
+            headerVariant: merged.headerVariant || 'classic',
             footerCopyright: clampString(merged.footerCopyright || '', 160),
             footerBio: clampString(merged.footerBio || '', 320),
             primaryColor: clampString(merged.primaryColor || '#E1262D', 24),
@@ -1525,6 +2629,10 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             displayFont: clampString(merged.displayFont || 'Playfair Display', 60),
             bodyFont: clampString(merged.bodyFont || 'Plus Jakarta Sans', 60),
             showBreakingBar: Boolean(merged.showBreakingBar ?? true),
+            showHeaderSearch: Boolean(merged.showHeaderSearch ?? true),
+            showFooterNewsletter: Boolean(merged.showFooterNewsletter ?? true),
+            enableBookmarks: Boolean(merged.enableBookmarks ?? true),
+            enableReaderSearch: Boolean(merged.enableReaderSearch ?? true),
             defaultLanguage: merged.defaultLanguage,
             enableComments: Boolean(merged.enableComments),
             enableAiGeo: Boolean(merged.enableAiGeo),
@@ -1550,7 +2658,28 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           const batch = writeBatch(db);
           matrix.forEach((r) => {
             batch.set(doc(db, 'role_permissions', sanitizeId(r.id)), {
-              ...r,
+              id: sanitizeId(r.id),
+              roleName: r.roleName,
+              canPublish: Boolean(r.canPublish),
+              canEditAll: Boolean(r.canEditAll),
+              canWriteDraft: Boolean(r.canWriteDraft),
+              canProofread: Boolean(r.canProofread),
+              canManageSeo: Boolean(r.canManageSeo),
+              canManageMedia: Boolean(r.canManageMedia),
+              canManageAds: Boolean(r.canManageAds),
+              canModerateComments: Boolean(r.canModerateComments),
+              canManagePages: Boolean(r.canManagePages),
+              canCustomizeSite: Boolean(r.canCustomizeSite),
+              canManageRoles: Boolean(r.canManageRoles),
+              canViewAuditLogs: Boolean(r.canViewAuditLogs),
+              canConfigureSettings: Boolean(r.canConfigureSettings),
+              canViewAnalytics: Boolean(r.canViewAnalytics),
+              canManageSubscribers: Boolean(r.canManageSubscribers),
+              canManageAutomation: Boolean(r.canManageAutomation),
+              canManageSocial: Boolean(r.canManageSocial),
+              canComment: Boolean(r.canComment),
+              canBookmark: Boolean(r.canBookmark),
+              canAccessNewsroom: Boolean(r.canAccessNewsroom),
               updatedBy: user.uid,
               updatedAt: serverTimestamp(),
             });
@@ -1573,6 +2702,248 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       pushToast('Live Feeds Updated', 'Verified journalism feeds refreshed.');
     },
     [isStaffAuthenticated, mutateServerCms, refreshLiveNews, pushToast]
+  );
+
+  const saveManagedCategories = useCallback(
+    async (cats: ManagedCategory[]) => {
+      if (!isStaffAuthenticated) return;
+      const ordered = cats.map((c, idx) => ({ ...c, orderIndex: idx }));
+      setManagedCategories(ordered);
+      await mutateServerCms('save_categories', { categories: ordered });
+      pushToast('Categories Updated', `${ordered.length} editorial desks saved.`);
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const saveManagedTopics = useCallback(
+    async (topics: ManagedTopic[]) => {
+      if (!isStaffAuthenticated) return;
+      const ordered = topics.map((t, idx) => ({ ...t, orderIndex: idx }));
+      setManagedTopics(ordered);
+      await mutateServerCms('save_topics', { topics: ordered });
+      pushToast('Topics & Trends Updated', `${ordered.length} editorial topics saved.`);
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const saveManagedTags = useCallback(
+    async (tags: ManagedTag[]) => {
+      if (!isStaffAuthenticated) return;
+      setManagedTags(tags);
+      await mutateServerCms('save_tags', { tags });
+      pushToast('Tags Registry Updated', `${tags.length} taxonomy tags saved.`);
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const runAiComposeAssist = useCallback(
+    async (params: {
+      mode: 'headlines' | 'polish' | 'excerpt' | 'tags_seo';
+      title?: string;
+      excerpt?: string;
+      content?: string;
+      category?: string;
+    }) => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        pushToast('Sign In Required', 'Staff credentials required to run AI assist.');
+        return null;
+      }
+      try {
+        const resp = await fetch('/api/ai/compose-assist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(params),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          pushToast('AI Editorial Notice', data.error || 'Unable to process AI request.');
+          return null;
+        }
+        return data;
+      } catch (err) {
+        pushToast('AI Error', err instanceof Error ? err.message : 'Network error.');
+        return null;
+      }
+    },
+    [getAuthHeader, pushToast]
+  );
+
+  const runAiPageAssist = useCallback(
+    async (prompt: string, pageTitle?: string): Promise<PageBlock[] | null> => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        pushToast('Sign In Required', 'Staff credentials required for AI Page Architect.');
+        return null;
+      }
+      try {
+        const resp = await fetch('/api/ai/page-assist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ prompt, pageTitle }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          pushToast('AI Architect Notice', data.error || 'Unable to generate blocks.');
+          return null;
+        }
+        const rawBlocks = Array.isArray(data.blocks) ? data.blocks : [];
+        return rawBlocks.map((b: Partial<PageBlock>, idx: number) => ({
+          id: `blk-ai-${Date.now()}-${idx}`,
+          type: (b.type as PageBlock['type']) || 'rich_text',
+          heading: b.heading || 'Editorial Section',
+          subheading: b.subheading || '',
+          secondaryHeading: b.secondaryHeading || '',
+          body: b.body || '',
+          buttonText: b.buttonText || '',
+          align: b.align === 'center' ? 'center' : 'left',
+          paddingY: 'normal',
+          maxWidth: 'standard',
+          borderRadius: 'md',
+          borderStyle: 'hairline',
+          items: Array.isArray(b.items)
+            ? b.items.map((it, iIdx) => ({
+                id: `item-ai-${Date.now()}-${idx}-${iIdx}`,
+                title: it.title || 'Highlight',
+                subtitle: it.subtitle || '',
+                value: it.value || '',
+                description: it.description || '',
+              }))
+            : undefined,
+        }));
+      } catch (err) {
+        pushToast('AI Error', err instanceof Error ? err.message : 'Network error.');
+        return null;
+      }
+    },
+    [getAuthHeader, pushToast]
+  );
+
+  const testEditorialWebhook = useCallback(
+    async (webhookUrl: string) => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) return { ok: false, error: 'Authentication required.' };
+      try {
+        const resp = await fetch('/api/system/test-webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ webhookUrl }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          pushToast('Webhook Check Failed', data.error || 'Target rejected webhook.');
+          return { ok: false, status: data.status, error: data.error };
+        }
+        pushToast('Webhook Verified', `Delivered test event (HTTP ${data.status || 200}).`);
+        return { ok: true, status: data.status };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Network error.';
+        pushToast('Webhook Error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [getAuthHeader, pushToast]
+  );
+
+  const saveStaffAccount = useCallback(
+    async (account: Partial<StaffAccount> & { password?: string }) => {
+      if (!isStaffAuthenticated) {
+        return { ok: false, error: 'Authentication required.' };
+      }
+      try {
+        await mutateServerCms('save_staff_account', account);
+        pushToast(
+          'Staff Roster Updated',
+          `${account.name || account.email} (${account.role || 'Staff'}) saved.`
+        );
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to save staff account.';
+        pushToast('Staff Error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const deleteStaffAccount = useCallback(
+    async (staffId: string) => {
+      if (!isStaffAuthenticated) return;
+      try {
+        await mutateServerCms('delete_staff_account', { id: staffId });
+        pushToast('Staff Account Removed', 'Credential revoked immediately.');
+      } catch (err) {
+        pushToast('Staff Error', err instanceof Error ? err.message : 'Unable to remove staff account.');
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const restoreCmsBackup = useCallback(
+    async (bundle: Record<string, unknown>): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('restore_backup', bundle);
+        pushToast('Backup Restored', 'CMS data restored from JSON snapshot.');
+        return true;
+      } catch (err) {
+        pushToast('Restore Failed', err instanceof Error ? err.message : 'Invalid backup file.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const uploadMediaFile = useCallback(
+    async (
+      file: File,
+      meta?: { title?: string; altText?: string; aspectRatio?: MediaAsset['aspectRatio'] }
+    ): Promise<MediaAsset | null> => {
+      if (!isStaffAuthenticated) {
+        pushToast('Staff Login Required', 'Authenticate to upload files to Media Library.');
+        return null;
+      }
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        pushToast('Session Required', 'Active staff token required for binary uploads.');
+        return null;
+      }
+      const safeName = file.name.replace(/[^\w.\-\s]/g, '').trim() || 'upload.bin';
+      try {
+        const resp = await fetch('/api/cms/upload', {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-upload-mime': file.type || 'application/octet-stream',
+            'x-upload-filename': safeName,
+            ...(meta?.title ? { 'x-upload-title': meta.title.slice(0, 140) } : {}),
+            ...(meta?.altText ? { 'x-upload-alt': meta.altText.slice(0, 200) } : {}),
+            ...(meta?.aspectRatio ? { 'x-upload-ratio': meta.aspectRatio } : {}),
+          },
+          body: file,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          pushToast('Upload Rejected', data.error || 'Could not upload file.');
+          return null;
+        }
+        if (data.store) syncServerStoreIntoState(data.store);
+        const asset = data.asset as MediaAsset | undefined;
+        if (asset) {
+          pushToast(
+            'File Uploaded',
+            `${asset.title} (${(asset.mediaType || 'media').toUpperCase()}) added to library.`
+          );
+          return asset;
+        }
+        return null;
+      } catch (err) {
+        pushToast('Upload Failed', err instanceof Error ? err.message : 'Network error during upload.');
+        return null;
+      }
+    },
+    [isStaffAuthenticated, getAuthHeader, syncServerStoreIntoState, pushToast]
   );
 
   const saveMediaAsset = useCallback(
@@ -1637,7 +3008,44 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     [isStaffAuthenticated, user, mutateServerCms, pushToast]
   );
 
+  const deleteCampaign = useCallback(
+    async (campaignId: string) => {
+      if (!isStaffAuthenticated) return;
+      await mutateServerCms('delete_campaign', { id: campaignId });
+      if (user) await deleteDoc(doc(db, 'campaigns', campaignId)).catch(() => {});
+      pushToast('Promotion Deleted', 'Brand promotion campaign removed.');
+    },
+    [isStaffAuthenticated, user, mutateServerCms, pushToast]
+  );
+
   const trackCampaignClick = useCallback(async (campaign: AdCampaign) => {
+    const device = detectClientDevice();
+    const channel = detectClientChannel();
+    fetch('/api/analytics/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'campaign_click',
+        campaignId: campaign.id,
+        device,
+        channel,
+        label: campaign.title.slice(0, 90),
+      }),
+    }).catch(() => {});
+    setCampaigns((prev) =>
+      prev.map((c) => (c.id === campaign.id ? { ...c, clicks: (c.clicks || 0) + 1 } : c))
+    );
+    setAnalytics((prev) => ({
+      ...prev,
+      totalAdClicks: prev.totalAdClicks + 1,
+      conversions: {
+        bookmarks: prev.conversions?.bookmarks || 0,
+        subscribers: prev.conversions?.subscribers || 0,
+        adClicks: (prev.conversions?.adClicks || prev.totalAdClicks) + 1,
+        shares: prev.conversions?.shares || 0,
+        comments: prev.conversions?.comments || 0,
+      },
+    }));
     try {
       const ref = doc(db, 'campaigns', campaign.id);
       const snap = await getDoc(ref);
@@ -1649,6 +3057,62 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const trackCampaignImpression = useCallback((campaign: AdCampaign) => {
+    fetch('/api/analytics/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'campaign_impression',
+        campaignId: campaign.id,
+        device: detectClientDevice(),
+        channel: detectClientChannel(),
+        label: campaign.title.slice(0, 90),
+      }),
+    }).catch(() => {});
+  }, []);
+
+  const trackShareEvent = useCallback((article: Article, channel: string) => {
+    const device = detectClientDevice();
+    fetch('/api/analytics/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'article_share',
+        articleId: article.id,
+        category: article.category,
+        channel,
+        device,
+        label: article.title.slice(0, 90),
+      }),
+    }).catch(() => {});
+    setAnalytics((prev) => ({
+      ...prev,
+      channels: {
+        ...(prev.channels || {}),
+        [channel]: ((prev.channels || {})[channel] || 0) + 1,
+      },
+      conversions: {
+        bookmarks: prev.conversions?.bookmarks || 0,
+        subscribers: prev.conversions?.subscribers || 0,
+        adClicks: prev.conversions?.adClicks || 0,
+        shares: (prev.conversions?.shares || 0) + 1,
+        comments: prev.conversions?.comments || 0,
+      },
+      recentEvents: [
+        {
+          id: `evt-share-${Date.now()}`,
+          type: 'article_share',
+          label: `${channel}: ${article.title.slice(0, 72)}`,
+          category: article.category,
+          channel,
+          device,
+          createdAt: new Date().toISOString(),
+        },
+        ...(prev.recentEvents || []),
+      ].slice(0, 40),
+    }));
+  }, []);
+
   const subscribeNewsletter = useCallback(
     async (email: string, frequency: 'daily' | 'weekly' | 'breaking' = 'daily') => {
       const clean = email.trim().toLowerCase();
@@ -1657,6 +3121,17 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       const id = sanitizeId(`sub-${clean.replace(/[^a-z0-9]/g, '-')}`);
+      let serverOk = false;
+      try {
+        const resp = await fetch('/api/subscribers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: clean, frequency, topics: followedTopics.slice(0, 6) }),
+        });
+        serverOk = resp.ok;
+      } catch {
+        serverOk = false;
+      }
       try {
         await setDoc(doc(db, 'subscribers', id), {
           id,
@@ -1665,19 +3140,230 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           topics: followedTopics.slice(0, 6),
           subscribedAt: serverTimestamp(),
         });
-        pushToast('Subscribed', `Confirmed ${frequency} briefing for ${clean}.`);
+      } catch {
+        if (!serverOk) {
+          pushToast('Subscription Notice', 'Unable to save subscription right now.');
+          return false;
+        }
+      }
+      if (isStaffAuthenticated) {
+        void refreshAdminState();
+      }
+      pushToast('Subscribed', `Confirmed ${frequency} briefing for ${clean}.`);
+      return true;
+    },
+    [followedTopics, isStaffAuthenticated, refreshAdminState, pushToast]
+  );
+
+  const deleteSubscriber = useCallback(
+    async (subscriberId: string) => {
+      if (!isStaffAuthenticated) return;
+      await mutateServerCms('delete_subscriber', { id: subscriberId });
+      if (user) await deleteDoc(doc(db, 'subscribers', subscriberId)).catch(() => {});
+      pushToast('Subscriber Removed', 'Reader email removed from newsletter list.');
+    },
+    [isStaffAuthenticated, user, mutateServerCms, pushToast]
+  );
+
+  const saveSubscriber = useCallback(
+    async (subscriber: Partial<NewsletterSubscriberRecord> & { email: string }): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('save_subscriber', subscriber);
+        pushToast('Subscriber Saved', `${subscriber.email} updated in subscriber CRM.`);
         return true;
       } catch (err) {
-        pushToast('Subscription Notice', err instanceof Error ? err.message : 'Unable to subscribe.');
+        pushToast('Subscriber Error', err instanceof Error ? err.message : 'Unable to save subscriber.');
         return false;
       }
     },
-    [followedTopics, pushToast]
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const bulkUpdateSubscribers = useCallback(
+    async (
+      ids: string[],
+      operation: 'activate' | 'pause' | 'unsubscribe' | 'grant_vip' | 'revoke_vip' | 'add_segment' | 'delete',
+      segment?: string
+    ): Promise<boolean> => {
+      if (!isStaffAuthenticated || ids.length === 0) return false;
+      try {
+        await mutateServerCms('bulk_subscribers', { ids, operation, segment });
+        pushToast('Subscribers Updated', `Applied ${operation} to ${ids.length} subscriber(s).`);
+        return true;
+      } catch (err) {
+        pushToast('Subscriber Bulk Error', err instanceof Error ? err.message : 'Bulk update failed.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const sendSubscriberBroadcast = useCallback(
+    async (payload: {
+      subject: string;
+      body: string;
+      dispatchType: SubscriberDispatchRecord['dispatchType'];
+      targetSegment?: string;
+      promoCode?: string;
+      ctaLabel?: string;
+      ctaUrl?: string;
+    }): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('send_subscriber_broadcast', payload);
+        pushToast('Broadcast Queued', `Dispatched "${payload.subject.slice(0, 48)}" to targeted readers.`);
+        return true;
+      } catch (err) {
+        pushToast('Broadcast Error', err instanceof Error ? err.message : 'Failed to send broadcast.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const saveAutomationRule = useCallback(
+    async (rule: Partial<AutomationRule>): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('save_automation_rule', rule);
+        pushToast('Automation Saved', `${rule.name || 'Workflow rule'} updated.`);
+        return true;
+      } catch (err) {
+        pushToast('Automation Error', err instanceof Error ? err.message : 'Unable to save rule.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const deleteAutomationRule = useCallback(
+    async (ruleId: string): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('delete_automation_rule', { id: ruleId });
+        pushToast('Automation Removed', 'Workflow rule deleted.');
+        return true;
+      } catch (err) {
+        pushToast('Automation Error', err instanceof Error ? err.message : 'Unable to delete rule.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const runAutomationRule = useCallback(
+    async (ruleId: string): Promise<{ ok: boolean; count?: number; error?: string }> => {
+      if (!isStaffAuthenticated) return { ok: false, error: 'Authentication required.' };
+      try {
+        const headers = await getAuthHeader();
+        const resp = await fetch('/api/cms/mutate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ action: 'run_automation_rule', payload: { id: ruleId } }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          pushToast('Automation Trigger Failed', data.error || 'Could not run rule.');
+          return { ok: false, error: data.error || 'Could not run rule.' };
+        }
+        if (data.store) syncServerStoreIntoState(data.store);
+        const count = Number(data.log?.processedCount ?? 0);
+        pushToast('Automation Executed', `${data.log?.summary || 'Rule completed.'}`);
+        return { ok: true, count };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Execution error.';
+        pushToast('Automation Error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [isStaffAuthenticated, getAuthHeader, syncServerStoreIntoState, pushToast]
+  );
+
+  const saveSocialAccount = useCallback(
+    async (account: Partial<SocialAccount>): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('save_social_account', account);
+        pushToast('Social Channel Saved', `${account.platform || 'Social'}: ${account.handle || ''}`);
+        return true;
+      } catch (err) {
+        pushToast('Social Account Error', err instanceof Error ? err.message : 'Unable to save social channel.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const deleteSocialAccount = useCallback(
+    async (accountId: string): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('delete_social_account', { id: accountId });
+        pushToast('Social Channel Removed', 'Social account disconnected.');
+        return true;
+      } catch (err) {
+        pushToast('Social Error', err instanceof Error ? err.message : 'Unable to remove account.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const saveSocialPost = useCallback(
+    async (post: Partial<SocialScheduledPost>): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('save_social_post', post);
+        pushToast('Social Post Saved', `${post.platform || 'Social'} post queued (${post.status || 'scheduled'}).`);
+        return true;
+      } catch (err) {
+        pushToast('Social Queue Error', err instanceof Error ? err.message : 'Unable to save social post.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const deleteSocialPost = useCallback(
+    async (postId: string): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('delete_social_post', { id: postId });
+        pushToast('Social Post Removed', 'Removed from social queue.');
+        return true;
+      } catch (err) {
+        pushToast('Social Error', err instanceof Error ? err.message : 'Unable to remove post.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const publishSocialPost = useCallback(
+    async (postId: string): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('publish_social_post', { id: postId });
+        pushToast('Social Post Published', 'Dispatch marked live across connected social channels.');
+        return true;
+      } catch (err) {
+        pushToast('Social Publish Error', err instanceof Error ? err.message : 'Unable to publish social post.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
   );
 
   const updateUserRole = useCallback(
     async (uid: string, role: RoleName) => {
-      if (!user) return;
+      if (!user) {
+        pushToast(
+          'Staff Directory Active',
+          'Assign and update staff roles directly in the Staff Accounts & Role Matrix panel.'
+        );
+        return;
+      }
       try {
         await updateDoc(doc(db, 'users_private', uid), { role, updatedAt: serverTimestamp() });
         await updateDoc(doc(db, 'users_public', uid), { role, updatedAt: serverTimestamp() });
@@ -1692,73 +3378,218 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const fetchArticleComments = useCallback(
     async (articleId: string): Promise<CommentItem[]> => {
+      const merged = new globalThis.Map<string, CommentItem>();
       try {
-        const q = isBootstrappedSuperAdmin
-          ? query(collection(db, 'articles', articleId, 'comments'))
-          : query(collection(db, 'articles', articleId, 'comments'), where('status', '==', 'approved'));
-        const snap = await getDocs(q);
-        return snap.docs.map((d) => ({ ...(d.data() as CommentItem), id: d.id }));
+        const headers = await getAuthHeader();
+        const resp = await fetch(`/api/comments?articleId=${encodeURIComponent(articleId)}`, { headers });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data.comments)) {
+            (data.comments as CommentItem[]).forEach((c) => merged.set(c.id, c));
+          }
+        }
       } catch {
-        return [];
+        // continue to Firestore
       }
+      try {
+        const q =
+          isBootstrappedSuperAdmin || permissions.canModerateComments
+            ? query(collection(db, 'articles', articleId, 'comments'))
+            : query(collection(db, 'articles', articleId, 'comments'), where('status', '==', 'approved'));
+        const snap = await getDocs(q);
+        snap.docs.forEach((d) => {
+          const c = { ...(d.data() as CommentItem), id: d.id };
+          if (!merged.has(c.id)) merged.set(c.id, c);
+        });
+      } catch {
+        // ignore if Firestore collection not present
+      }
+      return Array.from(merged.values());
     },
-    [isBootstrappedSuperAdmin]
+    [getAuthHeader, isBootstrappedSuperAdmin, permissions.canModerateComments]
   );
 
   const postComment = useCallback(
-    async (articleId: string, content: string): Promise<boolean> => {
-      if (!user) {
-        pushToast('Sign In Required', 'Please sign in with Google to post reader commentary.');
+    async (articleId: string, content: string, website = ''): Promise<boolean> => {
+      if (!user && !isStaffAuthenticated) {
+        pushToast('Sign In Required', 'Please sign in to post reader commentary.');
         return false;
       }
       const clean = clampString(content, 1500);
       if (clean.length < 2) return false;
-      const commentId = sanitizeId(`cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-      try {
-        const artSnap = await getDoc(doc(db, 'articles', articleId));
-        if (!artSnap.exists()) {
-          pushToast('Save First', 'Save or import this wire dispatch into Firestore CMS before posting live comments.');
-          return false;
+      const headers = await getAuthHeader();
+      const targetArt = articles.find((a) => a.id === articleId);
+      let serverSaved = false;
+      let heldForModeration = false;
+
+      if (headers.Authorization) {
+        try {
+          const resp = await fetch('/api/comments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify({
+              articleId,
+              articleTitle: targetArt?.title || articleId,
+              content: clean,
+              authorName: staffProfile?.name || user?.displayName || 'Subscriber',
+              website,
+            }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            pushToast('Comment Blocked', data.error || 'Comment blocked by anti-spam protection.');
+            return false;
+          }
+          serverSaved = true;
+          heldForModeration = Boolean(data.heldForModeration);
+        } catch {
+          serverSaved = false;
         }
-        await setDoc(doc(db, 'articles', articleId, 'comments', commentId), {
-          id: commentId,
-          articleId,
-          authorId: user.uid,
-          authorName: clampString(user.displayName || 'Subscriber', 80),
-          content: clean,
-          status: 'approved',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        await updateDoc(doc(db, 'articles', articleId), {
-          commentsCount: increment(1),
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-        pushToast('Comment Published', 'Your reader note is now live.');
-        return true;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `articles/${articleId}/comments/${commentId}`);
+      }
+
+      if (user && !heldForModeration) {
+        const commentId = sanitizeId(`cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+        try {
+          const artSnap = await getDoc(doc(db, 'articles', articleId));
+          if (artSnap.exists()) {
+            await setDoc(doc(db, 'articles', articleId, 'comments', commentId), {
+              id: commentId,
+              articleId,
+              authorId: user.uid,
+              authorName: clampString(user.displayName || 'Subscriber', 80),
+              content: clean,
+              status: 'approved',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            await updateDoc(doc(db, 'articles', articleId), {
+              commentsCount: increment(1),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        } catch {
+          if (!serverSaved) return false;
+        }
+      }
+
+      if (!serverSaved && !user) {
+        pushToast('Comment Error', 'Unable to submit commentary.');
         return false;
       }
+      if (isStaffAuthenticated) {
+        void refreshAdminState();
+      }
+      pushToast(
+        heldForModeration ? 'Held for Moderation' : 'Comment Published',
+        heldForModeration
+          ? 'Your comment was flagged for moderator verification before appearing publicly.'
+          : 'Your reader note is now live.'
+      );
+      return true;
     },
-    [user, pushToast]
+    [user, isStaffAuthenticated, getAuthHeader, articles, staffProfile, refreshAdminState, pushToast]
   );
 
   const moderateComment = useCallback(
     async (articleId: string, commentId: string, status: CommentItem['status']) => {
-      if (!user) return;
+      if (!isStaffAuthenticated && !user) return;
+      if (isStaffAuthenticated) {
+        try {
+          await mutateServerCms('moderate_comment', { id: commentId, status });
+        } catch {
+          // ignore if only in Firestore
+        }
+      }
+      if (user) {
+        try {
+          await updateDoc(doc(db, 'articles', articleId, 'comments', commentId), {
+            status,
+            updatedAt: serverTimestamp(),
+          });
+          await logAudit('MODERATE_COMMENT', 'comment', commentId, `Set status to ${status}`);
+        } catch {
+          // persisted in server CMS store
+        }
+      }
+      pushToast('Comment Moderated', `Status updated to ${status}.`);
+    },
+    [isStaffAuthenticated, user, mutateServerCms, logAudit, pushToast]
+  );
+
+  const editComment = useCallback(
+    async (articleId: string, commentId: string, content: string): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
       try {
-        await updateDoc(doc(db, 'articles', articleId, 'comments', commentId), {
-          status,
-          updatedAt: serverTimestamp(),
-        });
-        await logAudit('MODERATE_COMMENT', 'comment', commentId, `Set status to ${status}`);
-        pushToast('Comment Moderated', `Status updated to ${status}.`);
+        await mutateServerCms('edit_comment', { id: commentId, content });
+        if (user) {
+          await updateDoc(doc(db, 'articles', articleId, 'comments', commentId), {
+            content: clampString(content, 1500),
+            editedBy: clampString(staffProfile?.name || user.displayName || 'Moderator', 80),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        pushToast('Comment Updated', 'Edited reader commentary saved.');
+        return true;
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `articles/${articleId}/comments/${commentId}`);
+        pushToast('Moderation Error', err instanceof Error ? err.message : 'Unable to edit comment.');
+        return false;
       }
     },
-    [user, logAudit, pushToast]
+    [isStaffAuthenticated, user, staffProfile, mutateServerCms, pushToast]
+  );
+
+  const deleteComment = useCallback(
+    async (articleId: string, commentId: string): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('delete_comment', { id: commentId });
+        if (user) {
+          await deleteDoc(doc(db, 'articles', articleId, 'comments', commentId)).catch(() => {});
+        }
+        pushToast('Comment Deleted', 'Comment permanently removed.');
+        return true;
+      } catch (err) {
+        pushToast('Moderation Error', err instanceof Error ? err.message : 'Unable to delete comment.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, user, mutateServerCms, pushToast]
+  );
+
+  const bulkModerateComments = useCallback(
+    async (
+      ids: string[],
+      operation: 'approved' | 'pending' | 'flagged' | 'hidden' | 'rejected' | 'removed' | 'delete'
+    ): Promise<boolean> => {
+      if (!isStaffAuthenticated || ids.length === 0) return false;
+      try {
+        await mutateServerCms('bulk_moderate_comments', { ids, operation });
+        pushToast('Comments Updated', `Applied ${operation} to ${ids.length} comment(s).`);
+        return true;
+      } catch (err) {
+        pushToast('Bulk Moderation Error', err instanceof Error ? err.message : 'Bulk action failed.');
+        return false;
+      }
+    },
+    [isStaffAuthenticated, mutateServerCms, pushToast]
+  );
+
+  const reportComment = useCallback(
+    async (commentId: string, reason = 'Reader report'): Promise<boolean> => {
+      try {
+        const resp = await fetch('/api/comments/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: commentId, reason }),
+        });
+        if (!resp.ok) return false;
+        pushToast('Comment Reported', 'Sent to newsroom moderators for review.');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [pushToast]
   );
 
   const markAllNotificationsRead = useCallback(() => {
@@ -1776,24 +3607,37 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     user,
     authReady,
     adminToken,
+    adminUsername,
+    staffToken,
+    staffProfile,
     adminAuthStatus,
     actualRole,
     effectiveRole,
     permissions,
     rolePermissionMatrix,
     isStaffAuthenticated,
-    signInWithGoogle,
+    loginUnified,
     loginWithAdminPasscode,
     claimAdminPasscode,
+    loginWithStaffCredentials,
+    changeStaffPassword,
     signOut,
     activeView,
     setActiveView,
+    goHome,
     activePageSlug,
     openCustomPage,
     visualEditMode,
     setVisualEditMode,
+    dashboardIntent,
+    setDashboardIntent,
+    openCmsWorkspace,
     selectedCategory,
     setSelectedCategory,
+    selectedTopic,
+    setSelectedTopic,
+    selectedTag,
+    setSelectedTag,
     searchQuery,
     setSearchQuery,
     followedTopics,
@@ -1810,11 +3654,15 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     publishedPages,
     homepageSections,
     navigationItems,
+    managedCategories,
+    managedTopics,
+    managedTags,
     bureaus,
     rssFeeds,
     bookmarks,
     isBookmarked,
     toggleBookmark,
+    removeBookmarkById,
     bookmarksDrawerOpen,
     setBookmarksDrawerOpen,
     likedArticleIds,
@@ -1822,13 +3670,24 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     mediaAssets,
     campaigns,
     staffProfiles,
+    staffAccounts,
     privateUsers,
+    serverComments,
+    subscribers,
+    subscriberDispatches,
+    automationRules,
+    automationLogs,
+    socialAccounts,
+    socialPosts,
     auditLogs,
+    analytics,
+    systemDiagnostics,
     siteSettings,
     darkMode,
     toggleDarkMode,
     language,
     setLanguage,
+    isRtl,
     t,
     notifications,
     unreadCount,
@@ -1838,8 +3697,14 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     webVitals,
     selectedBureauId,
     setSelectedBureauId,
+    activeBureauFilterId,
+    setActiveBureauFilterId,
     saveArticle,
     transitionArticleStatus,
+    toggleHideArticle,
+    softDeleteArticle,
+    restoreArticle,
+    bulkUpdateArticles,
     deleteArticle,
     fetchArticleRevisions,
     savePage,
@@ -1847,18 +3712,54 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     fetchPageRevisions,
     saveHomepageSections,
     saveNavigationItems,
+    saveManagedCategories,
+    saveManagedTopics,
+    saveManagedTags,
     saveSiteSettings,
     saveRolePermissions,
     saveRssFeeds,
+    runAiComposeAssist,
+    runAiPageAssist,
+    testEditorialWebhook,
+    saveStaffAccount,
+    deleteStaffAccount,
+    restoreCmsBackup,
+    refreshAdminState,
+    apiConfigSummary,
+    fetchApiConfig,
+    saveApiConfig,
+    testServerApiKey,
+    fetchSystemDiagnostics,
+    runSystemAction,
+    uploadMediaFile,
     saveMediaAsset,
     deleteMediaAsset,
     saveCampaign,
+    deleteCampaign,
     trackCampaignClick,
+    trackCampaignImpression,
     subscribeNewsletter,
+    saveSubscriber,
+    bulkUpdateSubscribers,
+    sendSubscriberBroadcast,
+    deleteSubscriber,
+    saveAutomationRule,
+    deleteAutomationRule,
+    runAutomationRule,
+    saveSocialAccount,
+    deleteSocialAccount,
+    saveSocialPost,
+    deleteSocialPost,
+    publishSocialPost,
     updateUserRole,
     fetchArticleComments,
     postComment,
     moderateComment,
+    editComment,
+    deleteComment,
+    bulkModerateComments,
+    reportComment,
+    trackShareEvent,
   };
 
   return <NewspaperContext.Provider value={value}>{children}</NewspaperContext.Provider>;

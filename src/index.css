@@ -11,16 +11,48 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
-  h1, h2, .font-display {
+  body {
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, .font-display {
     font-family: var(--font-display);
     text-wrap: balance;
+  }
+
+  html[lang="bn"] {
+    font-family: 'Noto Sans Bengali', var(--font-sans);
+  }
+
+  html[lang="hi"] {
+    font-family: 'Noto Sans Devanagari', var(--font-sans);
+  }
+
+  html[lang="ar"],
+  [dir="rtl"] {
+    font-family: 'Noto Sans Arabic', var(--font-sans);
   }
 
   .font-mono, .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  *:focus-visible {
+    outline: 2px solid #E1262D;
+    outline-offset: 2px;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @keyframes binduz-marquee {
@@ -32,10 +64,23 @@
   }
 }
 
+@keyframes binduz-marquee-rtl {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(50%);
+  }
+}
+
 .binduz-marquee-track {
   display: flex;
   width: max-content;
   animation: binduz-marquee 58s linear infinite;
+}
+
+[dir="rtl"] .binduz-marquee-track {
+  animation-name: binduz-marquee-rtl;
 }
 
 .binduz-marquee-container:hover .binduz-marquee-track,
@@ -75,4 +120,10 @@
   margin-right: 0.75rem;
   margin-top: 0.25rem;
   color: #E1262D;
+}
+
+[dir="rtl"] .drop-cap::first-letter {
+  float: right;
+  margin-right: 0;
+  margin-left: 0.75rem;
 }

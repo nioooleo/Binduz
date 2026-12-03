@@ -8,3 +8,5 @@ coverage/
 !.env.example
 .binduz-admin-secret.json
 .binduz-cms-store.json
+.binduz-api-keys.json
+.binduz-uploads/

@@ -1,11 +1,9 @@
 import {
   ArrowUpRight,
   ExternalLink,
-  Play,
   Radio,
   RefreshCw,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import React, { useMemo, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
 import { Article, HomepageSection } from '../types/newspaper';
@@ -60,6 +58,8 @@ function formatRelativeAge(iso?: string): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
+const FALLBACK_WIRE_IMG = '/src/assets/images/world_summit_urban_1795430987551.jpg';
+
 export function LiveNewsSection({
   section,
   editBar,
@@ -70,7 +70,6 @@ export function LiveNewsSection({
   const {
     publishedArticles,
     liveNewsLoading,
-    lastLiveNewsUpdatedAt,
     refreshLiveNews,
     openArticle,
     siteSettings,
@@ -86,7 +85,7 @@ export function LiveNewsSection({
         : publishedArticles;
 
     const matched = basePool.filter((a) => matchesWireFilter(a, wireFilter));
-    const list = matched.length > 0 ? matched : basePool;
+    const list = wireFilter === 'all' ? basePool : matched;
     const cap = Math.max(6, section.itemCount || 12);
     return list.slice(0, cap);
   }, [publishedArticles, section.categoryFilter, section.itemCount, wireFilter]);
@@ -94,17 +93,6 @@ export function LiveNewsSection({
   const leadDispatch = filteredLive[0];
   const subSpotlight = filteredLive.slice(1, 3);
   const rollingFeed = filteredLive.slice(3);
-
-  const formattedUpdatedTime = useMemo(() => {
-    if (!lastLiveNewsUpdatedAt) return 'Synchronizing...';
-    const ts = Date.parse(lastLiveNewsUpdatedAt);
-    if (Number.isNaN(ts)) return 'Live';
-    return new Date(ts).toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-  }, [lastLiveNewsUpdatedAt]);
 
   return (
     <div>
@@ -114,50 +102,33 @@ export function LiveNewsSection({
         aria-label={section.title || 'Live News'}
         className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5"
       >
-        {/* Header Bar with Live Sync Timestamp & Refresh */}
+        {/* Clean Masthead Header + Compact Refresh */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-neutral-200 dark:border-neutral-800">
           <div className="flex items-center gap-3 min-w-0">
             <span
               style={{ backgroundColor: primaryColor }}
-              className="w-8 h-8 rounded-md text-white flex items-center justify-center shrink-0 shadow-sm"
+              className="w-8 h-8 rounded-md text-white flex items-center justify-center shrink-0"
             >
-              <Radio className="w-4 h-4 animate-pulse" />
+              <Radio className="w-4 h-4" />
             </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white tracking-tight">
-                  {section.title || 'Live News'}
-                </h2>
-                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#E1262D]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#E1262D] animate-ping" />
-                  Auto-Updating
-                </span>
-              </div>
-              {section.subtitle && (
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                  {section.subtitle}
-                </p>
-              )}
-            </div>
+            <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white tracking-tight">
+              {section.title || 'Live News'}
+            </h2>
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-mono shrink-0">
-            <span className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
-              Synced {formattedUpdatedTime}
-            </span>
-            <button
-              type="button"
-              onClick={() => void refreshLiveNews(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 hover:border-[#E1262D] font-semibold transition-colors cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${liveNewsLoading ? 'animate-spin text-[#E1262D]' : ''}`} />
-              <span>{liveNewsLoading ? 'Updating...' : 'Refresh Wires'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void refreshLiveNews(true)}
+            aria-label="Refresh live news"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 hover:border-[#E1262D] text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${liveNewsLoading ? 'animate-spin text-[#E1262D]' : ''}`} />
+            <span>{liveNewsLoading ? 'Updating' : 'Refresh'}</span>
+          </button>
         </div>
 
         {/* Platform & Broadcaster Filter Bar */}
-        <div className="flex items-center gap-4 overflow-x-auto pb-1 border-b border-neutral-100 dark:border-neutral-800/80 text-xs font-semibold">
+        <div className="flex items-center gap-5 overflow-x-auto no-scrollbar pb-0.5 border-b border-neutral-100 dark:border-neutral-800/80 text-xs font-semibold">
           {WIRE_FILTERS.map((tab) => {
             const active = wireFilter === tab.id;
             return (
@@ -166,7 +137,7 @@ export function LiveNewsSection({
                 type="button"
                 onClick={() => setWireFilter(tab.id)}
                 style={active ? { color: primaryColor } : undefined}
-                className={`relative pb-2.5 whitespace-nowrap transition-colors cursor-pointer ${
+                className={`relative py-2.5 whitespace-nowrap transition-colors cursor-pointer ${
                   active
                     ? 'text-[#E1262D]'
                     : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
@@ -186,8 +157,23 @@ export function LiveNewsSection({
 
         {/* Asymmetric 2-Column Live Broadcast + Chronological Wire Timeline */}
         {!leadDispatch ? (
-          <div className="p-10 text-center rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs text-neutral-500">
-            {liveNewsLoading ? 'Fetching verified national & international news wires...' : 'No live wire stories loaded yet.'}
+          <div className="p-10 text-center rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-3">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {liveNewsLoading
+                ? 'Fetching verified national & international news wires...'
+                : wireFilter !== 'all'
+                  ? 'No recent wire dispatches matched the selected broadcaster filter.'
+                  : 'No live wire stories loaded yet.'}
+            </p>
+            {wireFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setWireFilter('all')}
+                className="inline-flex items-center px-3.5 py-1.5 rounded bg-[#E1262D] text-white text-xs font-bold cursor-pointer hover:opacity-90"
+              >
+                Show All Platforms
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -206,22 +192,22 @@ export function LiveNewsSection({
                     className="absolute inset-0 w-full h-full object-cover opacity-75"
                   />
                 ) : (
-                  <motion.img
+                  <img
                     key={`live-lead-img-${leadDispatch.id}`}
-                    src={leadDispatch.imageUrl}
+                    src={leadDispatch.imageUrl || FALLBACK_WIRE_IMG}
                     alt={leadDispatch.title}
                     referrerPolicy="no-referrer"
-                    initial={{ scale: 1.0, x: 0 }}
-                    animate={{ scale: 1.08, x: -8 }}
-                    transition={{ duration: 14, repeat: Infinity, repeatType: 'reverse', ease: 'easeInOut' }}
-                    className="absolute inset-0 w-full h-full object-cover opacity-70"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.src.endsWith(FALLBACK_WIRE_IMG)) img.src = FALLBACK_WIRE_IMG;
+                    }}
+                    className="absolute inset-0 w-full h-full object-cover opacity-75 group-hover:scale-[1.02] transition-transform duration-300"
                   />
                 )}
                 <div className="absolute inset-0 bg-gradient-to-t from-[#080B12] via-[#080B12]/55 to-[#080B12]/25" />
 
-                <div className="relative z-10 p-5 flex items-center justify-between gap-2 text-[11px] font-mono">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-black/65 backdrop-blur-md border border-white/15 text-white font-bold uppercase tracking-wider">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#E1262D] animate-pulse" />
+                <div className="relative z-10 p-4 sm:p-5 flex items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="px-2.5 py-1 rounded bg-black/65 backdrop-blur-md border border-white/15 text-white font-bold uppercase tracking-wider">
                     {leadDispatch.sourceName || leadDispatch.authorName}
                   </span>
                   <span className="px-2.5 py-1 rounded bg-black/60 backdrop-blur-md text-amber-300 font-bold tabular-nums">
@@ -273,7 +259,7 @@ export function LiveNewsSection({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {subSpotlight.map((sub, idx) => (
                     <article
-                      key={sub.id}
+                      key={`live-sub-${sub.id}-${idx}`}
                       className="rounded-lg overflow-hidden bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] transition-colors flex flex-col group"
                     >
                       <button
@@ -281,20 +267,17 @@ export function LiveNewsSection({
                         onClick={() => openArticle(sub)}
                         className="relative h-36 overflow-hidden cursor-pointer text-left"
                       >
-                        <motion.img
-                          src={sub.imageUrl}
+                        <img
+                          src={sub.imageUrl || FALLBACK_WIRE_IMG}
                           alt={sub.title}
                           referrerPolicy="no-referrer"
-                          animate={{ scale: [1, 1.06] }}
-                          transition={{
-                            duration: 10 + idx * 2,
-                            repeat: Infinity,
-                            repeatType: 'reverse',
-                            ease: 'easeInOut',
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (!img.src.endsWith(FALLBACK_WIRE_IMG)) img.src = FALLBACK_WIRE_IMG;
                           }}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                         <span className="absolute bottom-2 left-2.5 font-mono text-[10px] font-bold text-white uppercase">
                           {sub.sourceName || sub.authorName} · {formatRelativeAge(sub.publishedAt)}
                         </span>
@@ -321,54 +304,49 @@ export function LiveNewsSection({
               )}
             </div>
 
-            {/* Right 5 Columns: Real-Time Rolling Wire Timeline */}
-            <aside className="lg:col-span-5 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
-              <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-neutral-200 dark:border-neutral-800">
-                <span className="font-mono text-xs font-bold uppercase tracking-wider text-neutral-900 dark:text-white">
-                  Rolling Wire Dispatches
-                </span>
-                <span className="font-mono text-[11px] text-neutral-500 tabular-nums">
-                  {filteredLive.length} Active Stories
-                </span>
+            {/* Right 5 Columns: Latest Dispatches Feed */}
+            <aside className="lg:col-span-5 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden flex flex-col shadow-sm">
+              <div
+                style={{ backgroundColor: primaryColor }}
+                className="h-[3px] w-full shrink-0"
+              />
+              <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2 bg-neutral-50/70 dark:bg-neutral-950/50">
+                <Radio style={{ color: primaryColor }} className="w-4 h-4 shrink-0" />
+                <h3 className="font-display text-base font-bold text-neutral-900 dark:text-white tracking-tight truncate">
+                  Latest Dispatches
+                </h3>
               </div>
 
-              <div className="divide-y divide-neutral-100 dark:divide-neutral-800 max-h-[465px] overflow-y-auto pr-1">
-                {rollingFeed.map((item) => (
+              <div className="divide-y divide-neutral-100 dark:divide-neutral-800 lg:max-h-[535px] overflow-y-auto px-5">
+                {rollingFeed.map((item, idx) => (
                   <button
-                    key={item.id}
+                    key={`live-roll-${item.id}-${idx}`}
                     type="button"
                     onClick={() => openArticle(item)}
-                    className="w-full py-3 first:pt-1.5 last:pb-1.5 text-left flex items-start gap-3 group cursor-pointer"
+                    className="w-full py-3 text-left flex items-start gap-3.5 group cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50 -mx-2 px-2 rounded transition-colors"
                   >
-                    <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 bg-neutral-100 dark:bg-neutral-800">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-                      />
-                      {item.videoUrl && (
-                        <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
-                          <Play className="w-3 h-3 text-white fill-white" />
-                        </span>
-                      )}
+                    <div className="w-12 shrink-0 pt-0.5 text-left">
+                      <div
+                        style={{ color: primaryColor }}
+                        className="font-mono text-xs font-extrabold tabular-nums"
+                      >
+                        {String(idx + 1).padStart(2, '0')}
+                      </div>
+                      <div className="font-mono text-[10px] text-neutral-500 dark:text-neutral-400 tabular-nums mt-0.5">
+                        {formatRelativeAge(item.publishedAt)}
+                      </div>
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-500 dark:text-neutral-400">
-                        <span className="truncate font-bold text-[#0D47FF] dark:text-sky-400 uppercase">
-                          {item.sourceName || item.authorName}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                        <span className="truncate font-bold text-[#0D47FF] dark:text-sky-400 uppercase tracking-wider">
+                          {item.sourceName || item.authorName} · {item.category}
                         </span>
-                        <span className="shrink-0 tabular-nums text-[#E1262D] font-bold">
-                          {formatRelativeAge(item.publishedAt)}
-                        </span>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#E1262D] shrink-0 transition-colors" />
                       </div>
-                      <h4 className="font-display text-xs sm:text-[13px] font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D] transition-colors mt-0.5">
+                      <h4 className="font-display text-[13px] sm:text-sm font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D] transition-colors">
                         {item.title}
                       </h4>
-                      <div className="text-[10px] font-mono text-neutral-400 mt-0.5">
-                        {item.category}
-                      </div>
                     </div>
                   </button>
                 ))}

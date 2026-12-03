@@ -114,7 +114,7 @@ service cloud.firestore {
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && isValidRoleName(data.role)
-        && (!('preferredLanguage' in data) || data.preferredLanguage in ['en', 'es', 'fr', 'de', 'ja'])
+        && (!('preferredLanguage' in data) || data.preferredLanguage in ['en', 'es', 'fr', 'de', 'ja', 'bn', 'hi', 'ar'])
         && data.createdAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -122,12 +122,14 @@ service cloud.firestore {
     function isValidArticle(data, articleId) {
       return data.keys().hasAll(['id', 'slug', 'title', 'excerpt', 'content', 'category', 'status', 'authorId', 'authorName', 'imageUrl', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'slug', 'title', 'subtitle', 'excerpt', 'content', 'category', 'status',
-          'authorId', 'authorName', 'imageUrl', 'videoUrl', 'audioUrl', 'locationName', 'lat', 'lng',
+          'id', 'slug', 'title', 'subtitle', 'excerpt', 'content', 'category', 'topic', 'status',
+          'postFormat', 'visibility', 'isSticky', 'isHidden', 'priorityRank', 'allowComments',
+          'authorId', 'authorName', 'imageUrl', 'ogImageUrl', 'videoUrl', 'audioUrl', 'pdfUrl', 'pdfTitle',
+          'locationName', 'lat', 'lng',
           'isBreaking', 'isTrending', 'isFeatured', 'isEditorsPick', 'isSpecialReport',
           'sourceName', 'sourceUrl', 'views', 'likesCount', 'commentsCount',
-          'seoTitle', 'seoDescription', 'focusKeywords', 'aiSummary', 'canonicalUrl',
-          'language', 'scheduledAt', 'publishedAt', 'createdAt', 'updatedAt'
+          'seoTitle', 'seoDescription', 'focusKeywords', 'tags', 'aiSummary', 'canonicalUrl', 'schemaType', 'noIndex',
+          'language', 'scheduledAt', 'publishedAt', 'deletedAt', 'previousStatus', 'createdAt', 'updatedAt'
         ])
         && data.id == articleId
         && isValidId(data.id)
@@ -136,13 +138,23 @@ service cloud.firestore {
         && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 320))
         && data.excerpt is string && data.excerpt.size() >= 10 && data.excerpt.size() <= 600
         && data.content is string && data.content.size() >= 20 && data.content.size() <= 30000
-        && data.category in ['Bangladesh National', 'Politics', 'Economy', 'Business', 'Technology', 'Sports', 'Entertainment', 'Education', 'International']
-        && data.status in ['draft', 'in_review', 'proofread', 'approved', 'scheduled', 'published', 'archived']
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 80))
+        && data.status in ['draft', 'in_review', 'proofread', 'approved', 'scheduled', 'published', 'archived', 'trashed']
+        && (!('postFormat' in data) || data.postFormat in ['standard', 'video', 'audio', 'pdf_dossier', 'live_wire'])
+        && (!('visibility' in data) || data.visibility in ['public', 'members', 'private'])
+        && (!('isSticky' in data) || data.isSticky is bool)
+        && (!('isHidden' in data) || data.isHidden is bool)
+        && (!('priorityRank' in data) || (data.priorityRank is int && data.priorityRank >= 1 && data.priorityRank <= 100))
+        && (!('allowComments' in data) || data.allowComments is bool)
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
         && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 600
+        && (!('ogImageUrl' in data) || (data.ogImageUrl is string && data.ogImageUrl.size() <= 600))
         && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 600))
         && (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 600))
+        && (!('pdfUrl' in data) || (data.pdfUrl is string && data.pdfUrl.size() <= 600))
+        && (!('pdfTitle' in data) || (data.pdfTitle is string && data.pdfTitle.size() <= 140))
         && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 120))
         && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
         && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
@@ -159,11 +171,16 @@ service cloud.firestore {
         && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 120))
         && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 240))
         && (!('focusKeywords' in data) || (data.focusKeywords is list && data.focusKeywords.size() <= 10 && (data.focusKeywords.size() == 0 || data.focusKeywords[0] is string)))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15 && (data.tags.size() == 0 || data.tags[0] is string)))
         && (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 1200))
         && (!('canonicalUrl' in data) || (data.canonicalUrl is string && data.canonicalUrl.size() <= 400))
-        && (!('language' in data) || data.language in ['en', 'es', 'fr', 'de', 'ja'])
+        && (!('schemaType' in data) || data.schemaType in ['NewsArticle', 'ReportageNewsArticle', 'OpinionNewsArticle', 'LiveBlogPosting', 'AnalysisNewsArticle'])
+        && (!('noIndex' in data) || data.noIndex is bool)
+        && (!('language' in data) || data.language in ['en', 'es', 'fr', 'de', 'ja', 'bn', 'hi', 'ar'])
         && (!('scheduledAt' in data) || (data.scheduledAt is string && data.scheduledAt.size() <= 64))
         && (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && (!('deletedAt' in data) || (data.deletedAt is string && data.deletedAt.size() <= 64))
+        && (!('previousStatus' in data) || data.previousStatus in ['draft', 'in_review', 'proofread', 'approved', 'scheduled', 'published', 'archived'])
         && data.createdAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -178,7 +195,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
         && (!('excerpt' in data) || (data.excerpt is string && data.excerpt.size() <= 600))
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 30000
-        && data.status in ['draft', 'in_review', 'proofread', 'approved', 'scheduled', 'published', 'archived']
+        && data.status in ['draft', 'in_review', 'proofread', 'approved', 'scheduled', 'published', 'archived', 'trashed']
         && data.editorId == request.auth.uid
         && isValidId(data.editorId)
         && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 80
@@ -190,8 +207,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'slug', 'title', 'status', 'blocks', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'slug', 'title', 'description', 'status', 'showInHeader', 'showInFooter',
-          'blocks', 'seoTitle', 'seoDescription', 'authorId', 'authorName',
-          'scheduledAt', 'publishedAt', 'createdAt', 'updatedAt'
+          'blocks', 'seoTitle', 'seoDescription', 'ogImageUrl', 'canonicalUrl', 'focusKeywords', 'noIndex', 'rankingPriority',
+          'authorId', 'authorName', 'scheduledAt', 'publishedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == pageId
         && isValidId(data.id)
@@ -201,9 +218,14 @@ service cloud.firestore {
         && data.status in ['draft', 'scheduled', 'published', 'archived']
         && (!('showInHeader' in data) || data.showInHeader is bool)
         && (!('showInFooter' in data) || data.showInFooter is bool)
-        && data.blocks is list && data.blocks.size() <= 25 && (data.blocks.size() == 0 || data.blocks[0] is map)
+        && data.blocks is list && data.blocks.size() <= 35 && (data.blocks.size() == 0 || data.blocks[0] is map)
         && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 120))
         && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 240))
+        && (!('ogImageUrl' in data) || (data.ogImageUrl is string && data.ogImageUrl.size() <= 600))
+        && (!('canonicalUrl' in data) || (data.canonicalUrl is string && data.canonicalUrl.size() <= 400))
+        && (!('focusKeywords' in data) || (data.focusKeywords is list && data.focusKeywords.size() <= 12 && (data.focusKeywords.size() == 0 || data.focusKeywords[0] is string)))
+        && (!('noIndex' in data) || data.noIndex is bool)
+        && (!('rankingPriority' in data) || (data.rankingPriority is int && data.rankingPriority >= 1 && data.rankingPriority <= 100))
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
         && (!('scheduledAt' in data) || (data.scheduledAt is string && data.scheduledAt.size() <= 64))
@@ -221,7 +243,7 @@ service cloud.firestore {
         && isValidId(data.pageId)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
         && data.status in ['draft', 'scheduled', 'published', 'archived']
-        && data.blocks is list && data.blocks.size() <= 25 && (data.blocks.size() == 0 || data.blocks[0] is map)
+        && data.blocks is list && data.blocks.size() <= 35 && (data.blocks.size() == 0 || data.blocks[0] is map)
         && data.editorId == request.auth.uid
         && isValidId(data.editorId)
         && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 80
@@ -234,12 +256,14 @@ service cloud.firestore {
           'id', 'sectionType', 'title', 'subtitle', 'visible', 'orderIndex', 'itemCount',
           'categoryFilter', 'layoutVariant', 'accentColor', 'promoHeadline', 'promoBody',
           'promoImageUrl', 'promoVideoUrl', 'promoButtonText', 'promoButtonUrl',
-          'autoPlayMs', 'updatedBy', 'updatedAt'
+          'autoPlayMs', 'paddingY', 'columns', 'showAuthor', 'showDate', 'showExcerpt',
+          'showImages', 'themeMode', 'customCssClass', 'updatedBy', 'updatedAt'
         ])
         && data.id == sectionId
         && isValidId(data.id)
         && data.sectionType in [
-          'hero_slider_trending', 'trending_now', 'live_news', 'breaking_news', 'latest_news', 'video_news',
+          'hero_slider_trending', 'trending_now', 'live_news', 'global_newspapers', 'markets_commodities_pulse', 'sports_arena', 'famous_topics_hub',
+          'breaking_news', 'latest_news', 'video_news',
           'audio_news', 'brand_promotions', 'editors_picks', 'most_read', 'categories_bento',
           'special_reports', 'crawler_endpoints', 'custom_banner'
         ]
@@ -258,6 +282,14 @@ service cloud.firestore {
         && (!('promoButtonText' in data) || (data.promoButtonText is string && data.promoButtonText.size() <= 60))
         && (!('promoButtonUrl' in data) || (data.promoButtonUrl is string && data.promoButtonUrl.size() <= 300))
         && (!('autoPlayMs' in data) || (data.autoPlayMs is int && data.autoPlayMs >= 2000 && data.autoPlayMs <= 30000))
+        && (!('paddingY' in data) || data.paddingY in ['compact', 'normal', 'spacious'])
+        && (!('columns' in data) || data.columns in [2, 3, 4])
+        && (!('showAuthor' in data) || data.showAuthor is bool)
+        && (!('showDate' in data) || data.showDate is bool)
+        && (!('showExcerpt' in data) || data.showExcerpt is bool)
+        && (!('showImages' in data) || data.showImages is bool)
+        && (!('themeMode' in data) || data.themeMode in ['auto', 'light', 'dark'])
+        && (!('customCssClass' in data) || (data.customCssClass is string && data.customCssClass.size() <= 80))
         && data.updatedBy == request.auth.uid
         && data.updatedAt == request.time;
     }
@@ -283,7 +315,9 @@ service cloud.firestore {
           'id', 'roleName', 'canPublish', 'canEditAll', 'canWriteDraft', 'canProofread',
           'canManageSeo', 'canManageMedia', 'canManageAds', 'canModerateComments',
           'canManagePages', 'canCustomizeSite', 'canManageRoles', 'canViewAuditLogs',
-          'canConfigureSettings', 'updatedBy', 'updatedAt'
+          'canConfigureSettings', 'canViewAnalytics', 'canManageSubscribers',
+          'canManageAutomation', 'canManageSocial',
+          'canComment', 'canBookmark', 'canAccessNewsroom', 'updatedBy', 'updatedAt'
         ])
         && data.id == roleId
         && isValidId(data.id)
@@ -301,13 +335,48 @@ service cloud.firestore {
         && (!('canManageRoles' in data) || data.canManageRoles is bool)
         && (!('canViewAuditLogs' in data) || data.canViewAuditLogs is bool)
         && (!('canConfigureSettings' in data) || data.canConfigureSettings is bool)
+        && (!('canViewAnalytics' in data) || data.canViewAnalytics is bool)
+        && (!('canManageSubscribers' in data) || data.canManageSubscribers is bool)
+        && (!('canManageAutomation' in data) || data.canManageAutomation is bool)
+        && (!('canManageSocial' in data) || data.canManageSocial is bool)
+        && (!('canComment' in data) || data.canComment is bool)
+        && (!('canBookmark' in data) || data.canBookmark is bool)
+        && (!('canAccessNewsroom' in data) || data.canAccessNewsroom is bool)
+        && (data.roleName != 'Super Admin' || (
+          data.canPublish && data.canEditAll && data.canWriteDraft &&
+          data.canManagePages && data.canCustomizeSite &&
+          (!('canManageRoles' in data) || data.canManageRoles) &&
+          (!('canConfigureSettings' in data) || data.canConfigureSettings) &&
+          (!('canViewAnalytics' in data) || data.canViewAnalytics) &&
+          (!('canManageSubscribers' in data) || data.canManageSubscribers) &&
+          (!('canManageAutomation' in data) || data.canManageAutomation) &&
+          (!('canManageSocial' in data) || data.canManageSocial) &&
+          (!('canAccessNewsroom' in data) || data.canAccessNewsroom)
+        ))
+        && (!(data.roleName in ['Guest', 'Registered User']) || (
+          !data.canPublish && !data.canEditAll && !data.canWriteDraft &&
+          !data.canManagePages && !data.canCustomizeSite &&
+          (!('canProofread' in data) || !data.canProofread) &&
+          (!('canManageSeo' in data) || !data.canManageSeo) &&
+          (!('canManageMedia' in data) || !data.canManageMedia) &&
+          (!('canManageAds' in data) || !data.canManageAds) &&
+          (!('canModerateComments' in data) || !data.canModerateComments) &&
+          (!('canManageRoles' in data) || !data.canManageRoles) &&
+          (!('canViewAuditLogs' in data) || !data.canViewAuditLogs) &&
+          (!('canConfigureSettings' in data) || !data.canConfigureSettings) &&
+          (!('canViewAnalytics' in data) || !data.canViewAnalytics) &&
+          (!('canManageSubscribers' in data) || !data.canManageSubscribers) &&
+          (!('canManageAutomation' in data) || !data.canManageAutomation) &&
+          (!('canManageSocial' in data) || !data.canManageSocial) &&
+          (!('canAccessNewsroom' in data) || !data.canAccessNewsroom)
+        ))
         && data.updatedBy == request.auth.uid
         && data.updatedAt == request.time;
     }
 
     function isValidComment(data, articleId, commentId) {
       return data.keys().hasAll(['id', 'articleId', 'authorId', 'authorName', 'content', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'articleId', 'authorId', 'authorName', 'content', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'articleId', 'authorId', 'authorName', 'content', 'status', 'spamScore', 'spamReason', 'editedBy', 'reportCount', 'createdAt', 'updatedAt'])
         && data.id == commentId
         && isValidId(data.id)
         && data.articleId == articleId
@@ -315,7 +384,11 @@ service cloud.firestore {
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
         && data.content is string && data.content.size() >= 2 && data.content.size() <= 1500
-        && data.status in ['approved', 'pending', 'flagged', 'removed']
+        && data.status in ['approved', 'pending', 'flagged', 'hidden', 'rejected', 'removed']
+        && (!('spamScore' in data) || (data.spamScore is int && data.spamScore >= 0 && data.spamScore <= 100))
+        && (!('spamReason' in data) || (data.spamReason is string && data.spamReason.size() <= 200))
+        && (!('editedBy' in data) || (data.editedBy is string && data.editedBy.size() <= 80))
+        && (!('reportCount' in data) || (data.reportCount is int && data.reportCount >= 0))
         && data.createdAt is timestamp
         && data.updatedAt == request.time;
     }
@@ -348,7 +421,7 @@ service cloud.firestore {
         && data.id == assetId
         && isValidId(data.id)
         && data.url is string && data.url.size() >= 1 && data.url.size() <= 600
-        && (!('mediaType' in data) || data.mediaType in ['image', 'video'])
+        && (!('mediaType' in data) || data.mediaType in ['image', 'video', 'pdf', 'audio'])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
         && data.altText is string && data.altText.size() >= 4 && data.altText.size() <= 260
         && data.aspectRatio in ['16:9', '4:3', '1:1', '3:4']
@@ -359,18 +432,29 @@ service cloud.firestore {
 
     function isValidCampaign(data, campaignId) {
       return data.keys().hasAll(['id', 'title', 'sponsor', 'placement', 'targetUrl', 'status', 'impressions', 'clicks', 'ownerId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'sponsor', 'placement', 'targetUrl', 'imageUrl', 'buttonText', 'status', 'impressions', 'clicks', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'title', 'sponsor', 'description', 'placement', 'targetUrl', 'imageUrl', 'buttonText',
+          'offerCode', 'targetSegment', 'budget', 'status', 'startAt', 'endAt',
+          'impressions', 'clicks', 'conversions', 'ownerId', 'createdAt', 'updatedAt'
+        ])
         && data.id == campaignId
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && data.sponsor is string && data.sponsor.size() >= 2 && data.sponsor.size() <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
         && data.placement in ['sidebar_featured', 'hero_ribbon', 'article_inline', 'newsletter_sponsor']
         && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 400
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
         && (!('buttonText' in data) || (data.buttonText is string && data.buttonText.size() <= 60))
-        && data.status in ['active', 'paused', 'ended']
+        && (!('offerCode' in data) || (data.offerCode is string && data.offerCode.size() <= 40))
+        && (!('targetSegment' in data) || (data.targetSegment is string && data.targetSegment.size() <= 80))
+        && (!('budget' in data) || (data.budget is number && data.budget >= 0))
+        && data.status in ['active', 'paused', 'scheduled', 'ended']
+        && (!('startAt' in data) || (data.startAt is string && data.startAt.size() <= 64))
+        && (!('endAt' in data) || (data.endAt is string && data.endAt.size() <= 64))
         && data.impressions is int && data.impressions >= 0
         && data.clicks is int && data.clicks >= 0
+        && (!('conversions' in data) || (data.conversions is int && data.conversions >= 0))
         && isValidId(data.ownerId)
         && data.createdAt is timestamp
         && data.updatedAt == request.time;
@@ -394,16 +478,22 @@ service cloud.firestore {
     function isValidSettings(data) {
       return data.keys().hasAll(['siteName', 'defaultLanguage', 'enableComments', 'enableAiGeo', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly([
-          'siteName', 'tagline', 'brandMarkText', 'headerCtaLabel', 'headerCtaUrl',
+          'siteName', 'tagline', 'brandMarkText', 'siteIconUrl', 'faviconUrl', 'primaryDomain',
+          'headerCtaLabel', 'headerCtaUrl', 'headerVariant',
           'footerCopyright', 'footerBio', 'primaryColor', 'secondaryColor',
-          'headerBgColor', 'footerBgColor', 'displayFont', 'bodyFont', 'showBreakingBar',
+          'headerBgColor', 'footerBgColor', 'displayFont', 'bodyFont',
+          'showBreakingBar', 'showHeaderSearch', 'showFooterNewsletter', 'enableBookmarks', 'enableReaderSearch',
           'defaultLanguage', 'enableComments', 'enableAiGeo', 'updatedBy', 'updatedAt'
         ])
         && data.siteName is string && data.siteName.size() >= 2 && data.siteName.size() <= 80
         && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 180))
         && (!('brandMarkText' in data) || (data.brandMarkText is string && data.brandMarkText.size() <= 4))
+        && (!('siteIconUrl' in data) || (data.siteIconUrl is string && data.siteIconUrl.size() <= 600))
+        && (!('faviconUrl' in data) || (data.faviconUrl is string && data.faviconUrl.size() <= 600))
+        && (!('primaryDomain' in data) || (data.primaryDomain is string && data.primaryDomain.size() <= 240))
         && (!('headerCtaLabel' in data) || (data.headerCtaLabel is string && data.headerCtaLabel.size() <= 40))
         && (!('headerCtaUrl' in data) || (data.headerCtaUrl is string && data.headerCtaUrl.size() <= 200))
+        && (!('headerVariant' in data) || data.headerVariant in ['classic', 'centered', 'compact'])
         && (!('footerCopyright' in data) || (data.footerCopyright is string && data.footerCopyright.size() <= 160))
         && (!('footerBio' in data) || (data.footerBio is string && data.footerBio.size() <= 320))
         && (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.size() <= 24))
@@ -413,7 +503,11 @@ service cloud.firestore {
         && (!('displayFont' in data) || (data.displayFont is string && data.displayFont.size() <= 60))
         && (!('bodyFont' in data) || (data.bodyFont is string && data.bodyFont.size() <= 60))
         && (!('showBreakingBar' in data) || data.showBreakingBar is bool)
-        && data.defaultLanguage in ['en', 'es', 'fr', 'de', 'ja']
+        && (!('showHeaderSearch' in data) || data.showHeaderSearch is bool)
+        && (!('showFooterNewsletter' in data) || data.showFooterNewsletter is bool)
+        && (!('enableBookmarks' in data) || data.enableBookmarks is bool)
+        && (!('enableReaderSearch' in data) || data.enableReaderSearch is bool)
+        && data.defaultLanguage in ['en', 'es', 'fr', 'de', 'ja', 'bn', 'hi', 'ar']
         && data.enableComments is bool
         && data.enableAiGeo is bool
         && data.updatedBy == request.auth.uid
@@ -512,19 +606,22 @@ service cloud.firestore {
           isAdmin()
           || (isEditorOrChief()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'slug', 'title', 'subtitle', 'excerpt', 'content', 'category', 'status',
-              'imageUrl', 'videoUrl', 'locationName', 'lat', 'lng',
+              'slug', 'title', 'subtitle', 'excerpt', 'content', 'category', 'topic', 'status',
+              'postFormat', 'visibility', 'isSticky', 'isHidden', 'priorityRank', 'allowComments',
+              'imageUrl', 'ogImageUrl', 'videoUrl', 'audioUrl', 'pdfUrl', 'pdfTitle',
+              'locationName', 'lat', 'lng',
               'isBreaking', 'isTrending', 'isFeatured', 'isEditorsPick', 'isSpecialReport',
               'sourceName', 'sourceUrl', 'seoTitle', 'seoDescription',
-              'focusKeywords', 'aiSummary', 'canonicalUrl', 'language', 'scheduledAt',
-              'publishedAt', 'updatedAt'
+              'focusKeywords', 'tags', 'aiSummary', 'canonicalUrl', 'schemaType', 'noIndex',
+              'language', 'scheduledAt', 'publishedAt', 'deletedAt', 'previousStatus', 'updatedAt'
             ]))
           || (existing().authorId == request.auth.uid
             && existing().status != 'archived'
             && incoming().status in ['draft', 'in_review']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'slug', 'title', 'subtitle', 'excerpt', 'content', 'category', 'status',
-              'imageUrl', 'videoUrl', 'locationName', 'lat', 'lng', 'language', 'updatedAt'
+              'slug', 'title', 'subtitle', 'excerpt', 'content', 'category', 'topic', 'status',
+              'postFormat', 'imageUrl', 'videoUrl', 'audioUrl', 'pdfUrl', 'pdfTitle',
+              'tags', 'locationName', 'lat', 'lng', 'language', 'updatedAt'
             ]))
           || (callerRole() == 'Proofreader'
             && existing().status in ['in_review', 'proofread']
@@ -532,7 +629,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'excerpt', 'content', 'status', 'updatedAt']))
           || (callerRole() == 'SEO Manager'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'slug', 'seoTitle', 'seoDescription', 'focusKeywords', 'aiSummary', 'canonicalUrl', 'updatedAt'
+              'slug', 'seoTitle', 'seoDescription', 'ogImageUrl', 'focusKeywords', 'tags',
+              'aiSummary', 'canonicalUrl', 'schemaType', 'noIndex', 'priorityRank', 'updatedAt'
             ]))
           || (existing().status == 'published'
             && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'likesCount', 'commentsCount', 'updatedAt']))
@@ -549,6 +647,7 @@ service cloud.firestore {
           resource.data.status == 'approved'
           || (isVerifiedUser() && resource.data.authorId == request.auth.uid)
           || isBootstrappedSuperAdmin()
+          || isModerator()
         );
         allow create: if isVerifiedUser()
           && isValidId(articleId)
@@ -567,7 +666,7 @@ service cloud.firestore {
           && incoming().authorId == existing().authorId
           && incoming().createdAt == existing().createdAt
           && (
-            (isModerator() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            (isModerator() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'content', 'editedBy', 'updatedAt']))
             || (existing().authorId == request.auth.uid
               && existing().status != 'removed'
               && incoming().status == existing().status
@@ -614,7 +713,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'slug', 'title', 'description', 'status', 'showInHeader', 'showInFooter',
-          'blocks', 'seoTitle', 'seoDescription', 'scheduledAt', 'publishedAt', 'updatedAt'
+          'blocks', 'seoTitle', 'seoDescription', 'ogImageUrl', 'canonicalUrl', 'focusKeywords', 'noIndex', 'rankingPriority',
+          'scheduledAt', 'publishedAt', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(pageId);
 
@@ -711,8 +811,12 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && (
-          (isAdStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sponsor', 'placement', 'targetUrl', 'imageUrl', 'buttonText', 'status', 'impressions', 'clicks', 'updatedAt']))
-          || (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'clicks', 'updatedAt']))
+          (isAdStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'sponsor', 'description', 'placement', 'targetUrl', 'imageUrl', 'buttonText',
+            'offerCode', 'targetSegment', 'budget', 'status', 'startAt', 'endAt',
+            'impressions', 'clicks', 'conversions', 'updatedAt'
+          ]))
+          || (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['impressions', 'clicks', 'conversions', 'updatedAt']))
         );
       allow delete: if isValidId(campaignId) && isAdStaff();
     }
@@ -731,7 +835,7 @@ service cloud.firestore {
     // Site Settings
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
-      allow list: if resource.data.defaultLanguage in ['en', 'es', 'fr', 'de', 'ja'];
+      allow list: if resource.data.defaultLanguage in ['en', 'es', 'fr', 'de', 'ja', 'bn', 'hi', 'ar'];
       allow create, update: if isVerifiedUser()
         && isValidId(settingId)
         && isAdmin()
