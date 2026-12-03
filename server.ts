@@ -7,13 +7,22 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
-import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 import { GLOBAL_COUNTRIES, findGlobalCountryByCode } from './src/data/globalCountries.ts';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const firebaseConfig: { projectId?: string } = (() => {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as { projectId?: string }) : {};
+  } catch {
+    return {};
+  }
+})();
 
 function resolveWritableDataDir(): string {
   const candidates = [__dirname, path.join(os.tmpdir(), 'binduz-cms-data')];
@@ -134,9 +143,33 @@ function sanitizePlainText(raw: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
-// Runtime HMAC signing secret (process.env or ephemeral high-entropy fallback)
-const SESSION_SIGNING_SECRET =
-  process.env.ADMIN_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function resolveSessionSigningSecret(): string {
+  const explicit = (process.env.ADMIN_SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  const envPass = (process.env.ADMIN_PASSCODE || '').trim();
+  if (envPass) {
+    return crypto
+      .createHmac('sha256', envPass)
+      .update(
+        `session:${(process.env.ADMIN_USERNAME || '').trim().toLowerCase()}:${firebaseConfig.projectId || ''}`
+      )
+      .digest('hex');
+  }
+  const secretFile = path.resolve(DATA_DIR, '.binduz-session-secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const saved = fs.readFileSync(secretFile, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SIGNING_SECRET = resolveSessionSigningSecret();
 
 app.use(express.json({ limit: '2mb' }));
 
@@ -3097,6 +3130,7 @@ app.get('/api/health', (_req, res) => {
 
 // --- Private Admin Credentials Auth Endpoints ---
 app.get('/api/admin/auth-status', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const envConfigured = getEnvPasscode().length > 0;
   const stored = readStoredAdminSecret();
   const claimed = Boolean(stored);
@@ -6601,52 +6635,52 @@ app.post('/api/ai/page-assist', async (req, res) => {
   }
 });
 
-async function startServer() {
-  // Unlisted private gateway headers + trailing-dot normalization for /deep/touch/mock
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const cleanPath = req.path.replace(/\.+$/, '').replace(/\/+$/, '');
-    if (cleanPath === '/deep/touch/mock') {
-      const applyStealthHeaders = () => {
-        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-        res.setHeader('Pragma', 'no-cache');
-      };
+// Unlisted private gateway headers + trailing-dot normalization for /deep/touch/mock
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const cleanPath = req.path.replace(/\.+$/, '').replace(/\/+$/, '');
+  if (cleanPath === '/deep/touch/mock') {
+    const applyStealthHeaders = () => {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+    };
+    applyStealthHeaders();
+    const origWriteHead = res.writeHead.bind(res);
+    res.writeHead = ((...args: Parameters<typeof res.writeHead>) => {
       applyStealthHeaders();
-      const origWriteHead = res.writeHead.bind(res);
-      res.writeHead = ((...args: Parameters<typeof res.writeHead>) => {
-        applyStealthHeaders();
-        return origWriteHead(...args);
-      }) as typeof res.writeHead;
-      if (req.path !== '/deep/touch/mock') {
-        const qIdx = req.url.indexOf('?');
-        req.url = `/deep/touch/mock${qIdx >= 0 ? req.url.slice(qIdx) : ''}`;
-      }
+      return origWriteHead(...args);
+    }) as typeof res.writeHead;
+    if (req.path !== '/deep/touch/mock') {
+      const qIdx = req.url.indexOf('?');
+      req.url = `/deep/touch/mock${qIdx >= 0 ? req.url.slice(qIdx) : ''}`;
     }
-    next();
-  });
+  }
+  next();
+});
 
-  // Return structured 404 JSON for unmatched API endpoints instead of SPA HTML fallback
-  app.use('/api', (_req: Request, res: Response) => {
-    res.status(404).json({ error: 'API endpoint not found.' });
-  });
+// Return structured 404 JSON for unmatched API endpoints instead of SPA HTML fallback
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
 
-  // Always return valid JSON for body-parser or unexpected /api errors
-  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
-    if (req.path.startsWith('/api')) {
-      const status =
-        typeof (err as { status?: unknown })?.status === 'number'
-          ? ((err as { status: number }).status)
-          : 500;
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Unexpected API server error.';
-      res.status(status).json({ error: msg });
-      return;
-    }
-    next(err);
-  });
+// Always return valid JSON for body-parser or unexpected /api errors
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (req.path.startsWith('/api')) {
+    const status =
+      typeof (err as { status?: unknown })?.status === 'number'
+        ? ((err as { status: number }).status)
+        : 500;
+    const msg =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Unexpected API server error.';
+    res.status(status).json({ error: msg });
+    return;
+  }
+  next(err);
+});
 
+async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -6721,7 +6755,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Binduz server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start Binduz server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;

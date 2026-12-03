@@ -1176,7 +1176,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAdminAuthStatus = useCallback(async () => {
     try {
-      const r = await fetch('/api/admin/auth-status');
+      const r = await fetch('/api/admin/auth-status', { cache: 'no-store' });
       const parsed = await safeReadJsonResponse<{
         envConfigured?: boolean;
         claimed?: boolean;
