@@ -3624,6 +3624,13 @@ app.post('/api/auth/login', (req, res) => {
 
   if (!verifyAdminCredentials(cleanId, cleanSecret)) {
     recordLoginFailure(req);
+    if (getEnvPasscode().length === 0 && !readStoredAdminSecret()) {
+      res.status(401).json({
+        error:
+          'Administrator credentials are not configured on this server. Set ADMIN_USERNAME and ADMIN_PASSCODE in your host environment variables.',
+      });
+      return;
+    }
     res.status(401).json({ error: 'Invalid credentials. Check your username/email and passcode.' });
     return;
   }

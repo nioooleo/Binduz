@@ -525,11 +525,9 @@ export function NewsroomDashboard() {
     });
     setUploadingBrandAsset(null);
     if (!asset) return;
-    setLocalSettings((prev) =>
-      target === 'siteIcon'
-        ? { ...prev, siteIconUrl: asset.url }
-        : { ...prev, faviconUrl: asset.url }
-    );
+    const patch = target === 'siteIcon' ? { siteIconUrl: asset.url } : { faviconUrl: asset.url };
+    setLocalSettings((prev) => ({ ...prev, ...patch }));
+    await saveSiteSettings(patch);
   };
   const [newNavLabel, setNewNavLabel] = useState('');
   const [newNavLocation, setNewNavLocation] = useState<'header' | 'footer'>('header');
@@ -4629,9 +4627,10 @@ export function NewsroomDashboard() {
                           {localSettings.siteIconUrl && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setLocalSettings({ ...localSettings, siteIconUrl: '' })
-                              }
+                              onClick={() => {
+                                setLocalSettings({ ...localSettings, siteIconUrl: '' });
+                                void saveSiteSettings({ siteIconUrl: '' });
+                              }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
                               Reset
@@ -4678,9 +4677,10 @@ export function NewsroomDashboard() {
                           {localSettings.faviconUrl && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setLocalSettings({ ...localSettings, faviconUrl: '' })
-                              }
+                              onClick={() => {
+                                setLocalSettings({ ...localSettings, faviconUrl: '' });
+                                void saveSiteSettings({ faviconUrl: '' });
+                              }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
                               Reset

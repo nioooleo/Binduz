@@ -4,7 +4,6 @@ import {
   Eye,
   EyeOff,
   Home,
-  KeyRound,
   Lock,
   LogOut,
   Mail,
@@ -23,8 +22,6 @@ export function AdminLoginView() {
     permissions,
     isStaffAuthenticated,
     loginUnified,
-    claimAdminPasscode,
-    signInWithGoogle,
     refreshAdminAuthStatus,
     signOut,
     setActiveView,
@@ -34,18 +31,11 @@ export function AdminLoginView() {
 
   const [identifier, setIdentifier] = useState('');
   const [passcode, setPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const brandColor = siteSettings.primaryColor || '#E1262D';
-  const isClaimMode = Boolean(
-    adminAuthStatus.checked &&
-      adminAuthStatus.apiAvailable &&
-      !adminAuthStatus.envConfigured &&
-      !adminAuthStatus.claimed
-  );
   const apiOfflineOnDomain = Boolean(adminAuthStatus.checked && !adminAuthStatus.apiAvailable);
 
   useEffect(() => {
@@ -64,50 +54,14 @@ export function AdminLoginView() {
     };
   }, []);
 
-  const passwordStrength = (() => {
-    if (passcode.length === 0) return null;
-    let score = 0;
-    if (passcode.length >= 8) score += 1;
-    if (passcode.length >= 12) score += 1;
-    if (/[A-Z]/.test(passcode) && /[a-z]/.test(passcode)) score += 1;
-    if (/\d/.test(passcode) || /[^A-Za-z0-9]/.test(passcode)) score += 1;
-    if (score <= 1) return { label: 'Weak', color: '#DC2626', width: '25%' };
-    if (score === 2) return { label: 'Fair', color: '#D97706', width: '50%' };
-    if (score === 3) return { label: 'Strong', color: '#0D47FF', width: '75%' };
-    return { label: 'Excellent', color: '#16A34A', width: '100%' };
-  })();
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     const trimmedIdentifier = identifier.trim();
     if (!trimmedIdentifier) {
-      setError('Enter your email address or administrator username.');
+      setError('Enter your administrator username or staff email.');
       return;
     }
-
-    if (isClaimMode) {
-      if (passcode.length < 8) {
-        setError('Create a password with at least 8 characters.');
-        return;
-      }
-      if (passcode !== confirmPasscode) {
-        setError('Passwords do not match.');
-        return;
-      }
-      setBusy(true);
-      const res = await claimAdminPasscode(passcode, trimmedIdentifier);
-      setBusy(false);
-      if (!res.ok) {
-        setError(res.error || 'Unable to initialize administrator credentials.');
-        return;
-      }
-      setPasscode('');
-      setConfirmPasscode('');
-      setActiveView('newsroom');
-      return;
-    }
-
     if (!passcode.trim()) {
       setError('Enter your password.');
       return;
@@ -120,18 +74,6 @@ export function AdminLoginView() {
       return;
     }
     setPasscode('');
-    setActiveView('newsroom');
-  };
-
-  const handleGoogleLogin = async () => {
-    setError(null);
-    setBusy(true);
-    const res = await signInWithGoogle();
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error || 'Google sign-in failed.');
-      return;
-    }
     setActiveView('newsroom');
   };
 
@@ -182,7 +124,7 @@ export function AdminLoginView() {
         </div>
       </header>
 
-      {/* Centered Focused Editorial Auth Canvas */}
+      {/* Centered Focused Editorial Login Canvas */}
       <main className="flex-1 flex items-center justify-center px-4 py-12 sm:py-16">
         <div className="w-full max-w-[440px]">
           <div className="bg-white dark:bg-[#0E131D] border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-sm p-6 sm:p-8 space-y-6">
@@ -199,7 +141,10 @@ export function AdminLoginView() {
                       : staffProfile?.name || 'Editorial Workspace'}
                   </h1>
                   <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                    Active role: <span className="font-semibold text-neutral-900 dark:text-white">{effectiveRole}</span>
+                    Active role:{' '}
+                    <span className="font-semibold text-neutral-900 dark:text-white">
+                      {effectiveRole}
+                    </span>
                     {staffProfile?.department ? ` · ${staffProfile.department}` : ''}
                   </p>
                 </div>
@@ -214,7 +159,9 @@ export function AdminLoginView() {
                   <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/50">
                     <div className="text-neutral-500">Site &amp; Builder</div>
                     <div className="font-semibold text-neutral-900 dark:text-white mt-0.5">
-                      {permissions.canManagePages || permissions.canCustomizeSite ? 'Full Access' : 'Scoped'}
+                      {permissions.canManagePages || permissions.canCustomizeSite
+                        ? 'Full Access'
+                        : 'Scoped'}
                     </div>
                   </div>
                 </div>
@@ -244,15 +191,13 @@ export function AdminLoginView() {
                 <div className="space-y-2">
                   <div className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
                     <ShieldCheck className="w-4 h-4 text-[#E1262D]" />
-                    <span>{isClaimMode ? 'Initial Workspace Setup' : 'Editorial Portal'}</span>
+                    <span>Editorial Portal</span>
                   </div>
                   <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-900 dark:text-white">
-                    {isClaimMode ? 'Set Administrator Access' : 'Sign in to Binduz CMS'}
+                    Sign in to {siteSettings.siteName || 'BINDUZ'} CMS
                   </h1>
                   <p className="text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                    {isClaimMode
-                      ? 'Create the primary administrator username and password to unlock the newsroom and site controls.'
-                      : 'Enter your staff email or administrator username to access your editorial workspace.'}
+                    Enter your administrator username or staff email and password to manage the publication.
                   </p>
                 </div>
 
@@ -263,7 +208,7 @@ export function AdminLoginView() {
                       <span className="font-mono font-semibold">
                         {typeof window !== 'undefined' ? window.location.hostname : 'this domain'}
                       </span>
-                      . Full-stack username/passcode sign-in requires running <span className="font-mono font-semibold">npm start</span> on this host.
+                      . Full-stack username/passcode sign-in requires the server runtime to be active on this host.
                     </p>
                     <button
                       type="button"
@@ -284,7 +229,7 @@ export function AdminLoginView() {
                       htmlFor="cms-login-identifier"
                       className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
                     >
-                      {isClaimMode ? 'Administrator Username or Email' : 'Email or Username'}
+                      Email or Username
                     </label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -295,7 +240,7 @@ export function AdminLoginView() {
                         autoComplete="username"
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder={isClaimMode ? 'admin@organization.com' : 'name@organization.com'}
+                        placeholder="Username or email"
                         className="w-full h-11 pl-10 pr-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 text-sm text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E1262D]/20 focus:border-[#E1262D] transition-colors"
                       />
                     </div>
@@ -306,7 +251,7 @@ export function AdminLoginView() {
                       htmlFor="cms-login-password"
                       className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
                     >
-                      {isClaimMode ? 'Create Password' : 'Password'}
+                      Password
                     </label>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -314,7 +259,7 @@ export function AdminLoginView() {
                         id="cms-login-password"
                         type={showPasscode ? 'text' : 'password'}
                         required
-                        autoComplete={isClaimMode ? 'new-password' : 'current-password'}
+                        autoComplete="current-password"
                         value={passcode}
                         onChange={(e) => setPasscode(e.target.value)}
                         placeholder="Enter password"
@@ -329,46 +274,7 @@ export function AdminLoginView() {
                         {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
-
-                    {isClaimMode && passwordStrength && (
-                      <div className="pt-1 space-y-1">
-                        <div className="h-1.5 w-full rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
-                          <div
-                            className="h-full transition-all duration-200"
-                            style={{ width: passwordStrength.width, backgroundColor: passwordStrength.color }}
-                          />
-                        </div>
-                        <div className="text-[11px] font-medium text-neutral-500 flex justify-between">
-                          <span>Minimum 8 characters</span>
-                          <span style={{ color: passwordStrength.color }}>{passwordStrength.label}</span>
-                        </div>
-                      </div>
-                    )}
                   </div>
-
-                  {isClaimMode && (
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="cms-login-confirm"
-                        className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
-                      >
-                        Confirm Password
-                      </label>
-                      <div className="relative">
-                        <KeyRound className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          id="cms-login-confirm"
-                          type={showPasscode ? 'text' : 'password'}
-                          required
-                          autoComplete="new-password"
-                          value={confirmPasscode}
-                          onChange={(e) => setConfirmPasscode(e.target.value)}
-                          placeholder="Re-enter password"
-                          className="w-full h-11 pl-10 pr-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 text-sm text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E1262D]/20 focus:border-[#E1262D] transition-colors"
-                        />
-                      </div>
-                    </div>
-                  )}
 
                   {error && (
                     <div
@@ -385,38 +291,10 @@ export function AdminLoginView() {
                     style={{ backgroundColor: brandColor }}
                     className="w-full h-11 px-4 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                   >
-                    <span>
-                      {busy
-                        ? 'Signing in...'
-                        : isClaimMode
-                          ? 'Create Administrator Account'
-                          : 'Sign In'}
-                    </span>
+                    <span>{busy ? 'Signing in...' : 'Sign In'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
-
-                <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800" />
-                  <span className="px-3 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-                    or
-                  </span>
-                  <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800" />
-                </div>
-
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleGoogleLogin()}
-                  className="w-full h-11 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-sm font-semibold text-neutral-800 dark:text-neutral-100 flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#0D47FF] dark:text-sky-400" />
-                  <span>Continue with Google Account</span>
-                </button>
-
-                <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
-                  Authorized staff permissions and roles are managed inside the editorial workspace after sign-in.
-                </div>
               </>
             )}
           </div>

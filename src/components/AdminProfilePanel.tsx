@@ -18,6 +18,7 @@ import {
   MapPin,
   Monitor,
   Moon,
+  Palette,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -186,6 +187,7 @@ export function AdminProfilePanel() {
     toggleDarkMode,
     language,
     setLanguage,
+    openCmsWorkspace,
     pushToast,
     signOut,
   } = useNewspaper();
@@ -619,6 +621,16 @@ export function AdminProfilePanel() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {(permissions.canCustomizeSite || permissions.canConfigureSettings) && (
+            <button
+              type="button"
+              onClick={() => openCmsWorkspace('appearance', { area: 'theme' })}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border border-[#7C3AED]/30 bg-[#F3EEFE]/70 dark:bg-[#7C3AED]/15 hover:border-[#7C3AED] font-semibold text-[#6D28D9] dark:text-violet-300 cursor-pointer"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Site Icon, Favicon &amp; Name</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleRefresh}

@@ -985,17 +985,29 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     upsertMeta('name', 'apple-mobile-web-app-title', brandName);
 
     const faviconHref = safeAsset(siteSettings.faviconUrl) || safeAsset(siteSettings.siteIconUrl) || '/icon.svg';
+    const cleanFavPath = faviconHref.split('?')[0].toLowerCase();
+    const favType = cleanFavPath.endsWith('.svg')
+      ? 'image/svg+xml'
+      : cleanFavPath.endsWith('.ico')
+        ? 'image/x-icon'
+        : cleanFavPath.endsWith('.png')
+          ? 'image/png'
+          : cleanFavPath.endsWith('.webp')
+            ? 'image/webp'
+            : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : '';
     const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
     if (iconLinks.length > 0) {
       iconLinks.forEach((lnk) => {
         lnk.setAttribute('href', faviconHref);
-        if (faviconHref.endsWith('.svg')) lnk.setAttribute('type', 'image/svg+xml');
-        else if (faviconHref.endsWith('.ico')) lnk.setAttribute('type', 'image/x-icon');
+        if (favType) lnk.setAttribute('type', favType);
         else lnk.removeAttribute('type');
       });
     } else {
       const lnk = document.createElement('link');
       lnk.setAttribute('rel', 'icon');
+      if (favType) lnk.setAttribute('type', favType);
       lnk.setAttribute('href', faviconHref);
       document.head.appendChild(lnk);
     }
