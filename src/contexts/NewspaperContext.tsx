@@ -1,7 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  GoogleAuthProvider,
   User,
   onAuthStateChanged,
+  signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
 import {
@@ -101,7 +103,13 @@ interface NewspaperContextValue {
   adminUsername: string | null;
   staffToken: string | null;
   staffProfile: StaffAccount | null;
-  adminAuthStatus: { envConfigured: boolean; claimed: boolean; usernameRequired?: boolean };
+  adminAuthStatus: {
+    checked: boolean;
+    apiAvailable: boolean;
+    envConfigured: boolean;
+    claimed: boolean;
+    usernameRequired?: boolean;
+  };
   actualRole: RoleName;
   effectiveRole: RoleName;
   permissions: RolePermissionSet;
@@ -111,6 +119,7 @@ interface NewspaperContextValue {
   loginWithAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
   claimAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
   loginWithStaffCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   changeStaffPassword: (
     currentPassword: string,
     newPassword: string
@@ -462,6 +471,22 @@ function sanitizeArticleForFirestore(
   return payload;
 }
 
+async function safeReadJsonResponse<T = Record<string, unknown>>(
+  resp: Response
+): Promise<{ ok: boolean; status: number; data: T | null; isJson: boolean }> {
+  const text = await resp.text();
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { ok: resp.ok, status: resp.status, data: null, isJson: false };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as T;
+    return { ok: resp.ok, status: resp.status, data: parsed, isJson: true };
+  } catch {
+    return { ok: resp.ok, status: resp.status, data: null, isJson: false };
+  }
+}
+
 export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -470,10 +495,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [staffToken, setStaffToken] = useState<string | null>(null); // Strictly memory-only
   const [staffProfile, setStaffProfile] = useState<StaffAccount | null>(null);
   const [adminAuthStatus, setAdminAuthStatus] = useState<{
+    checked: boolean;
+    apiAvailable: boolean;
     envConfigured: boolean;
     claimed: boolean;
     usernameRequired?: boolean;
-  }>({ envConfigured: false, claimed: false, usernameRequired: false });
+  }>({ checked: false, apiAvailable: false, envConfigured: false, claimed: false, usernameRequired: false });
   const [actualRole, setActualRole] = useState<RoleName>('Guest');
   const [visualEditMode, setVisualEditMode] = useState(false);
   const [dashboardIntent, setDashboardIntent] = useState<DashboardIntent | null>(null);
@@ -871,12 +898,14 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({ action, payload }),
       });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.error || 'Server CMS mutation failed.');
+      const parsed = await safeReadJsonResponse<{ error?: string; store?: Record<string, unknown> }>(resp);
+      if (!parsed.isJson) {
+        throw new Error(`CMS backend endpoint unreachable on this domain (HTTP ${parsed.status}).`);
       }
-      const data = await resp.json();
-      if (data.store) syncServerStoreIntoState(data.store);
+      if (!parsed.ok) {
+        throw new Error(parsed.data?.error || 'Server CMS mutation failed.');
+      }
+      if (parsed.data?.store) syncServerStoreIntoState(parsed.data.store);
       return true;
     },
     [getAuthHeader, syncServerStoreIntoState]
@@ -1147,10 +1176,44 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   // Query admin auth status ONLY when the stealth route / portal is opened
   useEffect(() => {
     if (activeView !== 'admin_login' && !isSecretLoginRoute()) return;
+    let active = true;
     fetch('/api/admin/auth-status')
-      .then((r) => r.json())
-      .then((status) => setAdminAuthStatus(status))
-      .catch(() => {});
+      .then((r) =>
+        safeReadJsonResponse<{ envConfigured?: boolean; claimed?: boolean; usernameRequired?: boolean }>(r)
+      )
+      .then((parsed) => {
+        if (!active) return;
+        if (parsed.ok && parsed.isJson && parsed.data && typeof parsed.data.envConfigured === 'boolean') {
+          setAdminAuthStatus({
+            checked: true,
+            apiAvailable: true,
+            envConfigured: Boolean(parsed.data.envConfigured),
+            claimed: Boolean(parsed.data.claimed),
+            usernameRequired: Boolean(parsed.data.usernameRequired),
+          });
+        } else {
+          setAdminAuthStatus({
+            checked: true,
+            apiAvailable: false,
+            envConfigured: false,
+            claimed: false,
+            usernameRequired: false,
+          });
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAdminAuthStatus({
+          checked: true,
+          apiAvailable: false,
+          envConfigured: false,
+          claimed: false,
+          usernameRequired: false,
+        });
+      });
+    return () => {
+      active = false;
+    };
   }, [activeView, isSecretLoginRoute]);
 
   // Configurable Live Wire Polling Interval
@@ -1329,8 +1392,18 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ action }),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          message?: string;
+          store?: Record<string, unknown>;
+        }>(resp);
+        if (!parsed.isJson) {
+          const msg = `System endpoint unavailable on this domain (HTTP ${parsed.status}).`;
+          pushToast('System Action Failed', msg);
+          return { ok: false, error: msg };
+        }
+        const data = parsed.data || {};
+        if (!parsed.ok) {
           pushToast('System Action Failed', data.error || 'Unable to execute system control.');
           return { ok: false, error: data.error || 'Unable to execute system control.' };
         }
@@ -1355,10 +1428,10 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     if (!headers.Authorization) return null;
     try {
       const resp = await fetch('/api/system/api-config', { headers });
-      if (!resp.ok) return null;
-      const cfg = (await resp.json()) as ServerApiConfigSummary;
-      setApiConfigSummary(cfg);
-      return cfg;
+      const parsed = await safeReadJsonResponse<ServerApiConfigSummary>(resp);
+      if (!parsed.ok || !parsed.isJson || !parsed.data) return null;
+      setApiConfigSummary(parsed.data);
+      return parsed.data;
     } catch {
       return null;
     }
@@ -1376,15 +1449,21 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(payload),
         });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          pushToast('API & Domain Config Error', data.error || 'Unable to update configuration.');
-          return { ok: false, error: data.error || 'Unable to update configuration.' };
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          config?: ServerApiConfigSummary;
+          store?: Record<string, unknown>;
+        }>(resp);
+        const data = parsed.data || {};
+        if (!parsed.ok || !parsed.isJson) {
+          const errMsg = data.error || `API & Domain endpoint unavailable (HTTP ${parsed.status}).`;
+          pushToast('API & Domain Config Error', errMsg);
+          return { ok: false, error: errMsg };
         }
-        if (data.config) setApiConfigSummary(data.config as ServerApiConfigSummary);
+        if (data.config) setApiConfigSummary(data.config);
         if (data.store) syncServerStoreIntoState(data.store);
         pushToast('API & Domain Settings Updated', 'Server configuration saved securely.');
-        return { ok: true, config: data.config as ServerApiConfigSummary };
+        return { ok: true, config: data.config };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Network error.';
         pushToast('Configuration Error', msg);
@@ -1408,7 +1487,16 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ target }),
         });
-        const data = await resp.json().catch(() => ({}));
+        const parsed = await safeReadJsonResponse<{
+          ok?: boolean;
+          message?: string;
+          error?: string;
+          latencyMs?: number;
+        }>(resp);
+        if (!parsed.isJson) {
+          return { ok: false, message: `API test endpoint unreachable (HTTP ${parsed.status}).` };
+        }
+        const data = parsed.data || {};
         return {
           ok: Boolean(data.ok),
           message: String(data.message || data.error || 'Verification completed.'),
@@ -1732,8 +1820,23 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ identifier, secret }),
         });
-        const data = await resp.json();
-        if (!resp.ok) return { ok: false, error: data.error || 'Authentication failed.' };
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          mode?: string;
+          token?: string;
+          username?: string;
+          account?: StaffAccount;
+        }>(resp);
+        if (!parsed.isJson) {
+          return {
+            ok: false,
+            error: `CMS backend endpoint (/api/auth/login) did not return JSON on this domain (HTTP ${parsed.status}). Make sure the Node server is running or continue with Google sign-in below.`,
+          };
+        }
+        const data = parsed.data || {};
+        if (!parsed.ok || !data.token) {
+          return { ok: false, error: data.error || 'Authentication failed.' };
+        }
         if (data.mode === 'admin') {
           setStaffToken(null);
           setStaffProfile(null);
@@ -1745,7 +1848,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           setAdminToken(null);
           setAdminUsername(null);
           setStaffToken(data.token);
-          setStaffProfile(data.account as StaffAccount);
+          setStaffProfile((data.account as StaffAccount) || null);
           setActualRole((data.account?.role as RoleName) || 'Writer');
           pushToast(
             'Staff Session Active',
@@ -1768,8 +1871,21 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ passcode, ...(username ? { username } : {}) }),
         });
-        const data = await resp.json();
-        if (!resp.ok) return { ok: false, error: data.error || 'Authentication failed.' };
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          token?: string;
+          username?: string;
+        }>(resp);
+        if (!parsed.isJson) {
+          return {
+            ok: false,
+            error: `Admin login endpoint unavailable on this domain (HTTP ${parsed.status}). Ensure the Node server is running.`,
+          };
+        }
+        const data = parsed.data || {};
+        if (!parsed.ok || !data.token) {
+          return { ok: false, error: data.error || 'Authentication failed.' };
+        }
         setStaffToken(null);
         setStaffProfile(null);
         setAdminToken(data.token);
@@ -1792,13 +1908,28 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ passcode, ...(username ? { username } : {}) }),
         });
-        const data = await resp.json();
-        if (!resp.ok) return { ok: false, error: data.error || 'Unable to claim admin passcode.' };
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          token?: string;
+          username?: string;
+        }>(resp);
+        if (!parsed.isJson) {
+          return {
+            ok: false,
+            error: `Administrator setup endpoint (/api/admin/claim) is unavailable on this domain (HTTP ${parsed.status}). Make sure the full-stack Node server is running or continue with Google sign-in below.`,
+          };
+        }
+        const data = parsed.data || {};
+        if (!parsed.ok || !data.token) {
+          return { ok: false, error: data.error || 'Unable to claim admin passcode.' };
+        }
         setStaffToken(null);
         setStaffProfile(null);
         setAdminToken(data.token);
         setAdminUsername(data.username || username || null);
         setAdminAuthStatus({
+          checked: true,
+          apiAvailable: true,
           envConfigured: false,
           claimed: true,
           usernameRequired: Boolean(username && username.trim()),
@@ -1821,12 +1952,25 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password }),
         });
-        const data = await resp.json();
-        if (!resp.ok) return { ok: false, error: data.error || 'Staff sign-in failed.' };
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          token?: string;
+          account?: StaffAccount;
+        }>(resp);
+        if (!parsed.isJson) {
+          return {
+            ok: false,
+            error: `Staff login endpoint unavailable on this domain (HTTP ${parsed.status}).`,
+          };
+        }
+        const data = parsed.data || {};
+        if (!parsed.ok || !data.token) {
+          return { ok: false, error: data.error || 'Staff sign-in failed.' };
+        }
         setAdminToken(null);
         setAdminUsername(null);
         setStaffToken(data.token);
-        setStaffProfile(data.account as StaffAccount);
+        setStaffProfile((data.account as StaffAccount) || null);
         setActualRole((data.account?.role as RoleName) || 'Writer');
         pushToast(
           'Staff Session Active',
@@ -1839,6 +1983,25 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     },
     [pushToast]
   );
+
+  const signInWithGoogle = useCallback(async () => {
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, provider);
+      const email = cred.user?.email || '';
+      if (email === SUPER_ADMIN_EMAIL && cred.user?.emailVerified) {
+        setActualRole('Super Admin');
+        pushToast('Super Admin Authenticated', `Signed in as ${email}.`);
+      } else {
+        pushToast('Signed In', `Authenticated as ${email || 'Google user'}.`);
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.';
+      return { ok: false, error: msg };
+    }
+  }, [pushToast]);
 
   const changeStaffPassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
@@ -1854,9 +2017,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           },
           body: JSON.stringify({ currentPassword, newPassword }),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          return { ok: false, error: data.error || 'Could not update password.' };
+        const parsed = await safeReadJsonResponse<{ error?: string }>(resp);
+        if (!parsed.isJson || !parsed.ok) {
+          return { ok: false, error: parsed.data?.error || 'Could not update password.' };
         }
         pushToast('Password Updated', 'Your staff credential password has been updated.');
         return { ok: true };
@@ -2755,12 +2918,21 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(params),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          pushToast('AI Editorial Notice', data.error || 'Unable to process AI request.');
+        const parsed = await safeReadJsonResponse<{
+          headlines?: string[];
+          polishedContent?: string;
+          excerpt?: string;
+          suggestedTags?: string[];
+          seoTitle?: string;
+          seoDescription?: string;
+          focusKeywords?: string[];
+          error?: string;
+        }>(resp);
+        if (!parsed.isJson || !parsed.ok) {
+          pushToast('AI Editorial Notice', parsed.data?.error || 'Unable to process AI request.');
           return null;
         }
-        return data;
+        return parsed.data;
       } catch (err) {
         pushToast('AI Error', err instanceof Error ? err.message : 'Network error.');
         return null;
@@ -2782,12 +2954,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ prompt, pageTitle }),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          pushToast('AI Architect Notice', data.error || 'Unable to generate blocks.');
+        const parsed = await safeReadJsonResponse<{ error?: string; blocks?: Partial<PageBlock>[] }>(resp);
+        if (!parsed.isJson || !parsed.ok) {
+          pushToast('AI Architect Notice', parsed.data?.error || 'Unable to generate blocks.');
           return null;
         }
-        const rawBlocks = Array.isArray(data.blocks) ? data.blocks : [];
+        const rawBlocks = Array.isArray(parsed.data?.blocks) ? parsed.data.blocks : [];
         return rawBlocks.map((b: Partial<PageBlock>, idx: number) => ({
           id: `blk-ai-${Date.now()}-${idx}`,
           type: (b.type as PageBlock['type']) || 'rich_text',
@@ -2829,10 +3001,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ webhookUrl }),
         });
-        const data = await resp.json();
-        if (!resp.ok) {
-          pushToast('Webhook Check Failed', data.error || 'Target rejected webhook.');
-          return { ok: false, status: data.status, error: data.error };
+        const parsed = await safeReadJsonResponse<{ error?: string; status?: number }>(resp);
+        const data = parsed.data || {};
+        if (!parsed.isJson || !parsed.ok) {
+          const msg = data.error || `Webhook endpoint unreachable (HTTP ${parsed.status}).`;
+          pushToast('Webhook Check Failed', msg);
+          return { ok: false, status: data.status, error: msg };
         }
         pushToast('Webhook Verified', `Delivered test event (HTTP ${data.status || 200}).`);
         return { ok: true, status: data.status };
@@ -3620,6 +3794,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     loginWithAdminPasscode,
     claimAdminPasscode,
     loginWithStaffCredentials,
+    signInWithGoogle,
     changeStaffPassword,
     signOut,
     activeView,

@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { NextFunction, Request, Response } from 'express';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
-import { GLOBAL_COUNTRIES, findGlobalCountryByCode } from './src/data/globalCountries';
+import { GLOBAL_COUNTRIES, findGlobalCountryByCode } from './src/data/globalCountries.ts';
 
 dotenv.config();
 
@@ -6609,6 +6610,23 @@ async function startServer() {
   // Return structured 404 JSON for unmatched API endpoints instead of SPA HTML fallback
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Always return valid JSON for body-parser or unexpected /api errors
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? ((err as { status: number }).status)
+          : 500;
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unexpected API server error.';
+      res.status(status).json({ error: msg });
+      return;
+    }
+    next(err);
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -24,6 +24,7 @@ export function AdminLoginView() {
     isStaffAuthenticated,
     loginUnified,
     claimAdminPasscode,
+    signInWithGoogle,
     signOut,
     setActiveView,
     goHome,
@@ -38,7 +39,13 @@ export function AdminLoginView() {
   const [busy, setBusy] = useState(false);
 
   const brandColor = siteSettings.primaryColor || '#E1262D';
-  const isClaimMode = !adminAuthStatus.envConfigured && !adminAuthStatus.claimed;
+  const isClaimMode = Boolean(
+    adminAuthStatus.checked &&
+      adminAuthStatus.apiAvailable &&
+      !adminAuthStatus.envConfigured &&
+      !adminAuthStatus.claimed
+  );
+  const apiOfflineOnDomain = Boolean(adminAuthStatus.checked && !adminAuthStatus.apiAvailable);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -112,6 +119,18 @@ export function AdminLoginView() {
       return;
     }
     setPasscode('');
+    setActiveView('newsroom');
+  };
+
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setBusy(true);
+    const res = await signInWithGoogle();
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error || 'Google sign-in failed.');
+      return;
+    }
     setActiveView('newsroom');
   };
 
@@ -236,6 +255,12 @@ export function AdminLoginView() {
                   </p>
                 </div>
 
+                {apiOfflineOnDomain && (
+                  <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                    The backend API server was not reached on this domain, so username/passcode sign-in requires running the full-stack server (<span className="font-mono font-semibold">npm start</span>). You can still sign in below with your authorized Google account.
+                  </div>
+                )}
+
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="space-y-1.5">
                     <label
@@ -339,7 +364,7 @@ export function AdminLoginView() {
 
                   <button
                     type="submit"
-                    disabled={busy}
+                    disabled={busy || apiOfflineOnDomain}
                     style={{ backgroundColor: brandColor }}
                     className="w-full h-11 px-4 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                   >
@@ -353,6 +378,24 @@ export function AdminLoginView() {
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
+
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800" />
+                  <span className="px-3 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                    or
+                  </span>
+                  <div className="flex-grow border-t border-neutral-200 dark:border-neutral-800" />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleGoogleLogin()}
+                  className="w-full h-11 px-4 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-sm font-semibold text-neutral-800 dark:text-neutral-100 flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#0D47FF] dark:text-sky-400" />
+                  <span>Continue with Google Account</span>
+                </button>
 
                 <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
                   Authorized staff permissions and roles are managed inside the editorial workspace after sign-in.
