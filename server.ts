@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -14,13 +15,30 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+function resolveWritableDataDir(): string {
+  const candidates = [__dirname, path.join(os.tmpdir(), 'binduz-cms-data')];
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const probe = path.join(dir, `.write-probe-${process.pid}`);
+      fs.writeFileSync(probe, '1', 'utf8');
+      fs.unlinkSync(probe);
+      return dir;
+    } catch {
+      // Fallback if container root filesystem is read-only
+    }
+  }
+  return __dirname;
+}
+
+const PORT = Number(process.env.PORT) || 3000;
+const DATA_DIR = resolveWritableDataDir();
 const app = express();
 app.set('trust proxy', 1);
-const ADMIN_SECRET_FILE = path.resolve(__dirname, '.binduz-admin-secret.json');
-const CMS_STORE_FILE = path.resolve(__dirname, '.binduz-cms-store.json');
-const API_VAULT_FILE = path.resolve(__dirname, '.binduz-api-keys.json');
-const UPLOAD_DIR = path.resolve(__dirname, '.binduz-uploads');
+const ADMIN_SECRET_FILE = path.resolve(DATA_DIR, '.binduz-admin-secret.json');
+const CMS_STORE_FILE = path.resolve(DATA_DIR, '.binduz-cms-store.json');
+const API_VAULT_FILE = path.resolve(DATA_DIR, '.binduz-api-keys.json');
+const UPLOAD_DIR = path.resolve(DATA_DIR, '.binduz-uploads');
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
