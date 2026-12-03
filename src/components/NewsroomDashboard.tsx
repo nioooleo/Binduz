@@ -49,6 +49,7 @@ import {
   Trash2,
   TrendingUp,
   Upload,
+  UserCog,
   UserPlus,
   Video,
   X,
@@ -86,6 +87,7 @@ import {
   SubscriberDispatchRecord,
 } from '../types/newspaper';
 import { AdminLoginView } from './AdminLoginView';
+import { AdminProfilePanel } from './AdminProfilePanel';
 import { AiSeoGeoStudio } from './AiSeoGeoStudio';
 import { AnalyticsChartsDashboard } from './AnalyticsChartsDashboard';
 import { DashboardOverview } from './DashboardOverview';
@@ -110,7 +112,8 @@ type CmsTab =
   | 'automation'
   | 'seo'
   | 'system'
-  | 'governance';
+  | 'governance'
+  | 'profile';
 
 type SidebarGroup = 'Dashboard' | 'Editorial' | 'Design & Growth' | 'Community & Admin';
 
@@ -158,6 +161,7 @@ export function NewsroomDashboard() {
     adminUsername,
     staffToken,
     staffProfile,
+    accountProfile,
     effectiveRole,
     permissions,
     rolePermissionMatrix,
@@ -385,6 +389,13 @@ export function NewsroomDashboard() {
             permissions.canViewAuditLogs ||
             permissions.canConfigureSettings
         ),
+      },
+      {
+        id: 'profile',
+        label: 'My Profile & Security',
+        group: 'Community & Admin',
+        icon: UserCog,
+        visible: true,
       },
     ];
     return list.filter((t) => t.visible);
@@ -931,6 +942,7 @@ export function NewsroomDashboard() {
       staff: 'governance',
       audit: 'governance',
       system: 'system',
+      profile: 'profile',
     };
     if (rawTab && tabMap[rawTab]) {
       setActiveTab(tabMap[rawTab]);
@@ -1513,9 +1525,10 @@ export function NewsroomDashboard() {
     return <AdminLoginView />;
   }
 
-  const activeUserName = staffProfile
-    ? staffProfile.name
-    : adminUsername || 'Super Admin';
+  const activeUserName =
+    accountProfile?.displayName ||
+    (staffProfile ? staffProfile.name : adminUsername || 'Super Admin');
+  const activeUserAvatar = accountProfile?.avatarUrl || staffProfile?.avatarUrl || '';
   const activeUserInitial = activeUserName.slice(0, 1).toUpperCase();
 
   return (
@@ -1558,19 +1571,37 @@ export function NewsroomDashboard() {
           {renderSidebarLinks()}
 
           <div className="p-4 border-t border-[#F1F5F9] dark:border-neutral-800 bg-[#FAFBFD] dark:bg-black/20 space-y-3 text-xs">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-9 h-9 rounded-full bg-gradient-to-br from-[#7C3AED] to-[#6D28D9] text-white font-bold flex items-center justify-center shrink-0">
-                {activeUserInitial}
-              </span>
-              <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              title="Open Profile & Security Settings"
+              className={`w-full flex items-center gap-2.5 min-w-0 p-1.5 -m-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-[#F3EEFE] dark:bg-[#7C3AED]/20'
+                  : 'hover:bg-white dark:hover:bg-white/5'
+              }`}
+            >
+              {activeUserAvatar ? (
+                <img
+                  src={activeUserAvatar}
+                  alt={activeUserName}
+                  className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#7C3AED]/30"
+                />
+              ) : (
+                <span className="w-9 h-9 rounded-full bg-gradient-to-br from-[#7C3AED] to-[#6D28D9] text-white font-bold flex items-center justify-center shrink-0">
+                  {activeUserInitial}
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
                 <div className="font-bold text-slate-900 dark:text-white truncate">
                   {activeUserName}
                 </div>
                 <div className="text-[10px] font-semibold text-[#6D28D9] dark:text-violet-400 truncate">
-                  {effectiveRole}
+                  {effectiveRole} · Edit Profile
                 </div>
               </div>
-            </div>
+              <UserCog className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            </button>
             <button
               type="button"
               onClick={() => void signOut()}
@@ -1889,6 +1920,31 @@ export function NewsroomDashboard() {
                 className="w-[38px] h-[38px] inline-flex items-center justify-center rounded-xl border border-[#E8ECF4] dark:border-neutral-700 bg-[#F5F6FA] dark:bg-neutral-900 hover:border-[#7C3AED] text-slate-700 dark:text-neutral-200 cursor-pointer"
               >
                 {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                title="My Profile & Security Settings"
+                aria-label="My Profile & Security Settings"
+                className={`inline-flex items-center gap-2 px-2.5 py-1.5 min-h-[38px] rounded-xl border font-bold cursor-pointer transition-colors ${
+                  activeTab === 'profile'
+                    ? 'bg-[#F3EEFE] dark:bg-[#7C3AED]/20 border-[#7C3AED] text-[#6D28D9] dark:text-violet-300'
+                    : 'border-[#E8ECF4] dark:border-neutral-700 bg-[#F5F6FA] dark:bg-neutral-900 hover:border-[#7C3AED] text-slate-700 dark:text-neutral-200'
+                }`}
+              >
+                {activeUserAvatar ? (
+                  <img
+                    src={activeUserAvatar}
+                    alt={activeUserName}
+                    className="w-6 h-6 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#7C3AED] to-[#6D28D9] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                    {activeUserInitial}
+                  </span>
+                )}
+                <span className="hidden xl:inline max-w-[110px] truncate">{activeUserName}</span>
               </button>
 
               <button
@@ -6597,6 +6653,9 @@ export function NewsroomDashboard() {
 
           {/* TAB: SYSTEM & ADVANCED CONTROLS */}
           {activeTab === 'system' && permissions.canConfigureSettings && <SystemControlsPanel />}
+
+          {/* TAB: MY PROFILE & SECURITY */}
+          {activeTab === 'profile' && <AdminProfilePanel />}
 
           {/* TAB: STAFF ROSTER, 14-ROLE PERMISSIONS, AUDIT TRAIL & BACKUP RESTORE */}
           {activeTab === 'governance' &&

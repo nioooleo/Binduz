@@ -45,8 +45,10 @@ import {
   NEWS_BUREAUS,
 } from '../data/seedArticles';
 import {
+  AccountSessionInfo,
   ActiveView,
   AdCampaign,
+  AdminProfileData,
   ALL_ROLES,
   AnalyticsSnapshot,
   Article,
@@ -125,6 +127,20 @@ interface NewspaperContextValue {
     currentPassword: string,
     newPassword: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  accountProfile: AdminProfileData | null;
+  accountSession: AccountSessionInfo | null;
+  profileSecurityLogs: AuditLogItem[];
+  fetchMyProfile: () => Promise<AdminProfileData | null>;
+  updateMyProfile: (payload: Partial<AdminProfileData>) => Promise<{ ok: boolean; error?: string }>;
+  updateAdminCredentials: (payload: {
+    currentPasscode?: string;
+    newUsername?: string;
+    newPasscode?: string;
+    confirmPasscode?: string;
+    revokeOtherSessions?: boolean;
+  }) => Promise<{ ok: boolean; error?: string; username?: string }>;
+  resetAdminCredentialsToEnv: () => Promise<{ ok: boolean; error?: string; username?: string }>;
+  revokeOtherSessions: () => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
 
   activeView: ActiveView;
@@ -495,6 +511,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
   const [staffToken, setStaffToken] = useState<string | null>(null); // Strictly memory-only
   const [staffProfile, setStaffProfile] = useState<StaffAccount | null>(null);
+  const [accountProfile, setAccountProfile] = useState<AdminProfileData | null>(null);
+  const [accountSession, setAccountSession] = useState<AccountSessionInfo | null>(null);
+  const [profileSecurityLogs, setProfileSecurityLogs] = useState<AuditLogItem[]>([]);
   const [adminAuthStatus, setAdminAuthStatus] = useState<{
     checked: boolean;
     apiAvailable: boolean;
@@ -1512,13 +1531,36 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     [getAuthHeader]
   );
 
+  const fetchMyProfile = useCallback(async (): Promise<AdminProfileData | null> => {
+    const headers = await getAuthHeader();
+    if (!headers.Authorization) return null;
+    try {
+      const resp = await fetch('/api/profile/me', { headers, cache: 'no-store' });
+      const parsed = await safeReadJsonResponse<{
+        profile?: AdminProfileData;
+        session?: AccountSessionInfo;
+        securityLogs?: AuditLogItem[];
+      }>(resp);
+      if (!parsed.ok || !parsed.isJson || !parsed.data?.profile) return null;
+      setAccountProfile(parsed.data.profile);
+      setAccountSession(parsed.data.session || null);
+      if (Array.isArray(parsed.data.securityLogs)) {
+        setProfileSecurityLogs(parsed.data.securityLogs);
+      }
+      return parsed.data.profile;
+    } catch {
+      return null;
+    }
+  }, [getAuthHeader]);
+
   // Fetch full Server Admin CMS state when staff/admin authenticates
   useEffect(() => {
     if (!isStaffAuthenticated) return;
     void refreshAdminState();
     void fetchSystemDiagnostics();
     void fetchApiConfig();
-  }, [isStaffAuthenticated, refreshAdminState, fetchSystemDiagnostics, fetchApiConfig]);
+    void fetchMyProfile();
+  }, [isStaffAuthenticated, refreshAdminState, fetchSystemDiagnostics, fetchApiConfig, fetchMyProfile]);
 
   // Firestore Real-Time Listeners (Articles, Pages, Homepage Sections, Nav, Role Permissions, Settings)
   useEffect(() => {
@@ -2027,24 +2069,192 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           },
           body: JSON.stringify({ currentPassword, newPassword }),
         });
-        const parsed = await safeReadJsonResponse<{ error?: string }>(resp);
+        const parsed = await safeReadJsonResponse<{ error?: string; token?: string }>(resp);
         if (!parsed.isJson || !parsed.ok) {
           return { ok: false, error: parsed.data?.error || 'Could not update password.' };
         }
-        pushToast('Password Updated', 'Your staff credential password has been updated.');
+        if (parsed.data?.token) {
+          setStaffToken(parsed.data.token);
+        }
+        void fetchMyProfile();
+        pushToast('Password Updated', 'Your staff credential password has been rotated.');
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
       }
     },
-    [staffToken, pushToast]
+    [staffToken, fetchMyProfile, pushToast]
   );
+
+  const updateMyProfile = useCallback(
+    async (payload: Partial<AdminProfileData>) => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        return { ok: false, error: 'Sign in required to update profile.' };
+      }
+      try {
+        const resp = await fetch('/api/profile/me', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(payload),
+        });
+        const parsed = await safeReadJsonResponse<{
+          ok?: boolean;
+          error?: string;
+          profile?: AdminProfileData;
+          session?: AccountSessionInfo;
+          securityLogs?: AuditLogItem[];
+          account?: StaffAccount;
+        }>(resp);
+        if (!parsed.isJson || !parsed.ok) {
+          return { ok: false, error: parsed.data?.error || 'Could not save profile updates.' };
+        }
+        if (parsed.data?.profile) setAccountProfile(parsed.data.profile);
+        if (parsed.data?.session) setAccountSession(parsed.data.session);
+        if (Array.isArray(parsed.data?.securityLogs)) setProfileSecurityLogs(parsed.data.securityLogs);
+        if (parsed.data?.account) setStaffProfile(parsed.data.account);
+        void refreshAdminState();
+        pushToast('Profile Updated', 'Your profile details and preferences have been saved.');
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+      }
+    },
+    [getAuthHeader, refreshAdminState, pushToast]
+  );
+
+  const updateAdminCredentials = useCallback(
+    async (payload: {
+      currentPasscode?: string;
+      newUsername?: string;
+      newPasscode?: string;
+      confirmPasscode?: string;
+      revokeOtherSessions?: boolean;
+    }) => {
+      const headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        return { ok: false, error: 'Administrator session required.' };
+      }
+      try {
+        const resp = await fetch('/api/admin/profile/credentials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(payload),
+        });
+        const parsed = await safeReadJsonResponse<{
+          ok?: boolean;
+          error?: string;
+          token?: string;
+          username?: string;
+          profile?: AdminProfileData;
+          session?: AccountSessionInfo;
+          securityLogs?: AuditLogItem[];
+        }>(resp);
+        if (!parsed.isJson || !parsed.ok) {
+          return { ok: false, error: parsed.data?.error || 'Could not update administrator credentials.' };
+        }
+        if (parsed.data?.token) setAdminToken(parsed.data.token);
+        if (parsed.data?.username) setAdminUsername(parsed.data.username);
+        if (parsed.data?.profile) setAccountProfile(parsed.data.profile);
+        if (parsed.data?.session) setAccountSession(parsed.data.session);
+        if (Array.isArray(parsed.data?.securityLogs)) setProfileSecurityLogs(parsed.data.securityLogs);
+        void refreshAdminAuthStatus();
+        void refreshAdminState();
+        pushToast(
+          'Credentials Updated',
+          `Active administrator username is now "${parsed.data?.username || payload.newUsername || adminUsername || 'admin'}".`
+        );
+        return { ok: true, username: parsed.data?.username };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+      }
+    },
+    [getAuthHeader, adminUsername, refreshAdminAuthStatus, refreshAdminState, pushToast]
+  );
+
+  const resetAdminCredentialsToEnv = useCallback(async () => {
+    const headers = await getAuthHeader();
+    if (!headers.Authorization) {
+      return { ok: false, error: 'Administrator session required.' };
+    }
+    try {
+      const resp = await fetch('/api/admin/profile/reset-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+      });
+      const parsed = await safeReadJsonResponse<{
+        ok?: boolean;
+        error?: string;
+        token?: string;
+        username?: string;
+        profile?: AdminProfileData;
+        session?: AccountSessionInfo;
+        securityLogs?: AuditLogItem[];
+      }>(resp);
+      if (!parsed.isJson || !parsed.ok) {
+        return { ok: false, error: parsed.data?.error || 'Could not revert administrator credentials.' };
+      }
+      if (parsed.data?.token) setAdminToken(parsed.data.token);
+      if (parsed.data?.username) setAdminUsername(parsed.data.username);
+      if (parsed.data?.profile) setAccountProfile(parsed.data.profile);
+      if (parsed.data?.session) setAccountSession(parsed.data.session);
+      if (Array.isArray(parsed.data?.securityLogs)) setProfileSecurityLogs(parsed.data.securityLogs);
+      void refreshAdminAuthStatus();
+      void refreshAdminState();
+      pushToast('Credentials Reverted', 'Sign-in now uses your host environment Secrets again.');
+      return { ok: true, username: parsed.data?.username };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+    }
+  }, [getAuthHeader, refreshAdminAuthStatus, refreshAdminState, pushToast]);
+
+  const revokeOtherSessions = useCallback(async () => {
+    const headers = await getAuthHeader();
+    if (!headers.Authorization) {
+      return { ok: false, error: 'Active session required.' };
+    }
+    try {
+      const resp = await fetch('/api/profile/sessions/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+      });
+      const parsed = await safeReadJsonResponse<{
+        ok?: boolean;
+        error?: string;
+        mode?: string;
+        token?: string;
+        username?: string;
+        profile?: AdminProfileData;
+        session?: AccountSessionInfo;
+        securityLogs?: AuditLogItem[];
+      }>(resp);
+      if (!parsed.isJson || !parsed.ok) {
+        return { ok: false, error: parsed.data?.error || 'Could not revoke other active sessions.' };
+      }
+      if (parsed.data?.token) {
+        if (parsed.data.mode === 'staff') setStaffToken(parsed.data.token);
+        else setAdminToken(parsed.data.token);
+      }
+      if (parsed.data?.username) setAdminUsername(parsed.data.username);
+      if (parsed.data?.profile) setAccountProfile(parsed.data.profile);
+      if (parsed.data?.session) setAccountSession(parsed.data.session);
+      if (Array.isArray(parsed.data?.securityLogs)) setProfileSecurityLogs(parsed.data.securityLogs);
+      void refreshAdminState();
+      pushToast('Other Sessions Revoked', 'Only this active session remains signed in.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+    }
+  }, [getAuthHeader, refreshAdminState, pushToast]);
 
   const signOut = useCallback(async () => {
     setAdminToken(null);
     setAdminUsername(null);
     setStaffToken(null);
     setStaffProfile(null);
+    setAccountProfile(null);
+    setAccountSession(null);
+    setProfileSecurityLogs([]);
     setStaffAccounts([]);
     setServerComments([]);
     setSubscribers([]);
@@ -3807,6 +4017,14 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     signInWithGoogle,
     refreshAdminAuthStatus,
     changeStaffPassword,
+    accountProfile,
+    accountSession,
+    profileSecurityLogs,
+    fetchMyProfile,
+    updateMyProfile,
+    updateAdminCredentials,
+    resetAdminCredentialsToEnv,
+    revokeOtherSessions,
     signOut,
     activeView,
     setActiveView,

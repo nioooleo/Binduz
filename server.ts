@@ -393,6 +393,8 @@ interface StoredAdminSecret {
   salt: string;
   hash: string;
   claimedAt: string;
+  updatedAt?: string;
+  rotatedFromProfile?: boolean;
 }
 
 function readStoredAdminSecret(): StoredAdminSecret | null {
@@ -413,6 +415,17 @@ function getEnvUsername(): string {
 
 function getEnvPasscode(): string {
   return (process.env.ADMIN_PASSCODE || '').trim();
+}
+
+function getActiveAdminUsername(): string {
+  const stored = readStoredAdminSecret();
+  if (stored?.rotatedFromProfile) {
+    return stored.username || getEnvUsername() || 'admin';
+  }
+  if (getEnvPasscode().length > 0) {
+    return getEnvUsername() || 'admin';
+  }
+  return stored?.username || getEnvUsername() || 'admin';
 }
 
 function hashPasscode(passcode: string, saltHex: string): string {
@@ -441,10 +454,21 @@ function isStrongPasscode(passcode: string): boolean {
 }
 
 function verifyAdminCredentials(candidateUsername: string, candidatePasscode: string): boolean {
-  const envPass = getEnvPasscode();
-  const envUser = getEnvUsername();
+  const stored = readStoredAdminSecret();
   const normalizedInputUser = candidateUsername.trim().toLowerCase();
 
+  if (stored?.rotatedFromProfile) {
+    if (stored.username && !timingSafeTextEqual(normalizedInputUser, stored.username.toLowerCase())) {
+      return false;
+    }
+    const candidateHash = hashPasscode(candidatePasscode, stored.salt);
+    const a = Buffer.from(candidateHash, 'hex');
+    const b = Buffer.from(stored.hash, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  const envPass = getEnvPasscode();
+  const envUser = getEnvUsername();
   if (envPass.length > 0) {
     if (envUser.length > 0 && !timingSafeTextEqual(normalizedInputUser, envUser.toLowerCase())) {
       return false;
@@ -452,7 +476,6 @@ function verifyAdminCredentials(candidateUsername: string, candidatePasscode: st
     return timingSafeTextEqual(candidatePasscode, envPass);
   }
 
-  const stored = readStoredAdminSecret();
   if (!stored) return false;
   if (stored.username && !timingSafeTextEqual(normalizedInputUser, stored.username.toLowerCase())) {
     return false;
@@ -464,10 +487,15 @@ function verifyAdminCredentials(candidateUsername: string, candidatePasscode: st
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function issueAdminBearerToken(subject: string): { token: string; expiresAt: number } {
-  const expiresAt = Date.now() + 1000 * 60 * 60 * 8; // 8 hours
+function issueAdminBearerToken(
+  subject: string,
+  ttlHours = 8,
+  credentialVersion = 1
+): { token: string; expiresAt: number } {
+  const safeHours = Math.min(72, Math.max(1, Math.round(Number(ttlHours) || 8)));
+  const expiresAt = Date.now() + 1000 * 60 * 60 * safeHours;
   const payloadB64 = Buffer.from(
-    JSON.stringify({ sub: subject, role: 'Super Admin', exp: expiresAt }),
+    JSON.stringify({ sub: subject, role: 'Super Admin', exp: expiresAt, ver: credentialVersion }),
     'utf8'
   ).toString('base64url');
   const sig = crypto
@@ -477,13 +505,18 @@ function issueAdminBearerToken(subject: string): { token: string; expiresAt: num
   return { token: `adm.${payloadB64}.${sig}`, expiresAt };
 }
 
-function issueStaffBearerToken(staff: {
-  id: string;
-  email: string;
-  name: string;
-  role: string;
-}): { token: string; expiresAt: number } {
-  const expiresAt = Date.now() + 1000 * 60 * 60 * 8; // 8 hours
+function issueStaffBearerToken(
+  staff: {
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    credentialVersion?: number;
+  },
+  ttlHours = 8
+): { token: string; expiresAt: number } {
+  const safeHours = Math.min(72, Math.max(1, Math.round(Number(ttlHours) || 8)));
+  const expiresAt = Date.now() + 1000 * 60 * 60 * safeHours;
   const payloadB64 = Buffer.from(
     JSON.stringify({
       sub: staff.id,
@@ -491,6 +524,7 @@ function issueStaffBearerToken(staff: {
       name: staff.name,
       role: staff.role,
       exp: expiresAt,
+      ver: staff.credentialVersion ?? 1,
     }),
     'utf8'
   ).toString('base64url');
@@ -501,7 +535,10 @@ function issueStaffBearerToken(staff: {
   return { token: `stf.${payloadB64}.${sig}`, expiresAt };
 }
 
-function verifyAdminBearerToken(req: Request): { sub: string; role: string } | null {
+function verifyAdminBearerToken(
+  req: Request,
+  minCredentialVersion = 1
+): { sub: string; role: string; exp: number; ver: number } | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer adm.')) return null;
   const rawToken = header.slice(7).trim();
@@ -519,7 +556,14 @@ function verifyAdminBearerToken(req: Request): { sub: string; role: string } | n
     }
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
     if (!payload.exp || payload.exp <= Date.now()) return null;
-    return { sub: String(payload.sub || 'admin'), role: String(payload.role || 'Super Admin') };
+    const ver = typeof payload.ver === 'number' ? payload.ver : 1;
+    if (ver < minCredentialVersion) return null;
+    return {
+      sub: String(payload.sub || 'admin'),
+      role: String(payload.role || 'Super Admin'),
+      exp: Number(payload.exp),
+      ver,
+    };
   } catch {
     return null;
   }
@@ -527,7 +571,7 @@ function verifyAdminBearerToken(req: Request): { sub: string; role: string } | n
 
 function verifyStaffBearerToken(
   req: Request
-): { sub: string; email: string; name: string; role: string } | null {
+): { sub: string; email: string; name: string; role: string; exp: number; ver: number } | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer stf.')) return null;
   const rawToken = header.slice(7).trim();
@@ -550,6 +594,8 @@ function verifyStaffBearerToken(
       email: String(payload.email || ''),
       name: String(payload.name || 'Newsroom Staff'),
       role: String(payload.role || 'Registered User'),
+      exp: Number(payload.exp),
+      ver: typeof payload.ver === 'number' ? payload.ver : 1,
     };
   } catch {
     return null;
@@ -761,6 +807,35 @@ const DEFAULT_SERVER_ROLE_PERMISSIONS: Record<string, ServerPermissionSet> = {
 
 const VALID_SERVER_ROLES = new Set(Object.keys(DEFAULT_SERVER_ROLE_PERMISSIONS));
 
+interface AdminProfileStore {
+  displayName: string;
+  username: string;
+  email: string;
+  title: string;
+  department: string;
+  bio: string;
+  avatarUrl?: string;
+  phone?: string;
+  location?: string;
+  timezone: string;
+  preferredLanguage: string;
+  socialLinks: {
+    x?: string;
+    linkedin?: string;
+    website?: string;
+  };
+  notifications: {
+    breakingAlerts: boolean;
+    commentModeration: boolean;
+    subscriberDigest: boolean;
+    securityLogins: boolean;
+  };
+  sessionTtlHours: number;
+  credentialVersion: number;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 interface StaffAccountRecord {
   id: string;
   name: string;
@@ -768,6 +843,24 @@ interface StaffAccountRecord {
   role: string;
   title?: string;
   department?: string;
+  bio?: string;
+  avatarUrl?: string;
+  phone?: string;
+  location?: string;
+  timezone?: string;
+  preferredLanguage?: string;
+  socialLinks?: {
+    x?: string;
+    linkedin?: string;
+    website?: string;
+  };
+  notifications?: {
+    breakingAlerts?: boolean;
+    commentModeration?: boolean;
+    subscriberDigest?: boolean;
+    securityLogins?: boolean;
+  };
+  credentialVersion?: number;
   status: 'active' | 'suspended';
   passwordSalt: string;
   passwordHash: string;
@@ -839,6 +932,7 @@ interface ServerCmsStore {
   campaigns: Array<Record<string, unknown>>;
   rolePermissions: Array<Record<string, unknown>>;
   staffAccounts: StaffAccountRecord[];
+  adminProfile: AdminProfileStore;
   comments: Array<Record<string, unknown>>;
   subscribers: Array<Record<string, unknown>>;
   subscriberDispatches: Array<Record<string, unknown>>;
@@ -864,6 +958,19 @@ function sanitizeStaffAccount(acc: StaffAccountRecord) {
     role: acc.role,
     title: acc.title || '',
     department: acc.department || '',
+    bio: acc.bio || '',
+    avatarUrl: acc.avatarUrl || '',
+    phone: acc.phone || '',
+    location: acc.location || '',
+    timezone: acc.timezone || 'Asia/Dhaka',
+    preferredLanguage: acc.preferredLanguage || 'en',
+    socialLinks: acc.socialLinks || {},
+    notifications: {
+      breakingAlerts: acc.notifications?.breakingAlerts ?? true,
+      commentModeration: acc.notifications?.commentModeration ?? true,
+      subscriberDigest: acc.notifications?.subscriberDigest ?? false,
+      securityLogins: acc.notifications?.securityLogins ?? true,
+    },
     status: acc.status,
     createdAt: acc.createdAt,
     updatedAt: acc.updatedAt || acc.createdAt,
@@ -1065,12 +1172,14 @@ interface AuthorizedActor {
 
 async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor | null> {
   const store = readCmsStore();
-  const adminSess = verifyAdminBearerToken(req);
+  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
+  const adminSess = verifyAdminBearerToken(req, minAdminVer);
   if (adminSess) {
+    const ap = store.adminProfile;
     return {
       id: adminSess.sub,
-      email: 'admin@binduz.news',
-      displayName: 'Super Admin',
+      email: ap?.email || 'admin@binduz.news',
+      displayName: ap?.displayName || 'Super Admin',
       role: 'Super Admin',
       permissions: resolvePermissionsForRole(store, 'Super Admin'),
       isAdmin: true,
@@ -1083,6 +1192,7 @@ async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor |
       (a) => a.id === staffSess.sub && a.status === 'active'
     );
     if (!activeAcc) return null;
+    if ((staffSess.ver ?? 1) < (activeAcc.credentialVersion ?? 1)) return null;
     const perms = resolvePermissionsForRole(store, activeAcc.role);
     if (!perms.canAccessNewsroom) return null;
     return {
@@ -1277,6 +1387,70 @@ function ensureDailyBucket(store: ServerCmsStore, dateKey = getDateKey()): Daily
   return store.analytics.daily[dateKey];
 }
 
+function buildDefaultAdminProfile(): AdminProfileStore {
+  return {
+    displayName: 'Super Admin',
+    username: getActiveAdminUsername(),
+    email: 'admin@binduz.news',
+    title: 'Managing Editor & System Administrator',
+    department: 'Executive Editorial Desk',
+    bio: 'Primary newsroom administrator overseeing publication workflow, security governance, and digital infrastructure.',
+    avatarUrl: '',
+    phone: '',
+    location: 'Dhaka Newsroom',
+    timezone: 'Asia/Dhaka',
+    preferredLanguage: 'en',
+    socialLinks: {},
+    notifications: {
+      breakingAlerts: true,
+      commentModeration: true,
+      subscriberDigest: true,
+      securityLogins: true,
+    },
+    sessionTtlHours: 8,
+    credentialVersion: 1,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeAdminProfileStore(raw: unknown): AdminProfileStore {
+  const def = buildDefaultAdminProfile();
+  if (!raw || typeof raw !== 'object') return def;
+  const src = raw as Partial<AdminProfileStore>;
+  const notif = src.notifications && typeof src.notifications === 'object' ? src.notifications : def.notifications;
+  const social = src.socialLinks && typeof src.socialLinks === 'object' ? src.socialLinks : {};
+  const ttl = Number(src.sessionTtlHours);
+  const ver = Number(src.credentialVersion);
+  return {
+    displayName: typeof src.displayName === 'string' && src.displayName.trim() ? src.displayName.trim() : def.displayName,
+    username: getActiveAdminUsername(),
+    email: typeof src.email === 'string' && src.email.trim() ? src.email.trim() : def.email,
+    title: typeof src.title === 'string' ? src.title : def.title,
+    department: typeof src.department === 'string' ? src.department : def.department,
+    bio: typeof src.bio === 'string' ? src.bio : def.bio,
+    avatarUrl: typeof src.avatarUrl === 'string' ? src.avatarUrl : '',
+    phone: typeof src.phone === 'string' ? src.phone : '',
+    location: typeof src.location === 'string' ? src.location : def.location,
+    timezone: typeof src.timezone === 'string' && src.timezone.trim() ? src.timezone : def.timezone,
+    preferredLanguage: typeof src.preferredLanguage === 'string' && src.preferredLanguage.trim() ? src.preferredLanguage : def.preferredLanguage,
+    socialLinks: {
+      x: typeof social.x === 'string' ? social.x : '',
+      linkedin: typeof social.linkedin === 'string' ? social.linkedin : '',
+      website: typeof social.website === 'string' ? social.website : '',
+    },
+    notifications: {
+      breakingAlerts: notif.breakingAlerts ?? true,
+      commentModeration: notif.commentModeration ?? true,
+      subscriberDigest: notif.subscriberDigest ?? true,
+      securityLogins: notif.securityLogins ?? true,
+    },
+    sessionTtlHours: Number.isFinite(ttl) ? Math.min(72, Math.max(1, Math.round(ttl))) : 8,
+    credentialVersion: Number.isFinite(ver) && ver >= 1 ? Math.floor(ver) : 1,
+    updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : def.updatedAt,
+    updatedBy: typeof src.updatedBy === 'string' ? src.updatedBy : undefined,
+  };
+}
+
 function readCmsStore(): ServerCmsStore {
   const empty: ServerCmsStore = {
     articles: [],
@@ -1287,6 +1461,7 @@ function readCmsStore(): ServerCmsStore {
     campaigns: [],
     rolePermissions: [],
     staffAccounts: [],
+    adminProfile: buildDefaultAdminProfile(),
     comments: [],
     subscribers: [],
     subscriberDispatches: [],
@@ -1375,6 +1550,7 @@ function readCmsStore(): ServerCmsStore {
       campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : [],
       rolePermissions: Array.isArray(parsed.rolePermissions) ? parsed.rolePermissions : [],
       staffAccounts: Array.isArray(parsed.staffAccounts) ? parsed.staffAccounts : [],
+      adminProfile: normalizeAdminProfileStore(parsed.adminProfile),
       comments: Array.isArray(parsed.comments) ? parsed.comments : [],
       subscribers: Array.isArray(parsed.subscribers) ? parsed.subscribers : [],
       subscriberDispatches: Array.isArray(parsed.subscriberDispatches) ? parsed.subscriberDispatches : [],
@@ -3134,7 +3310,11 @@ app.get('/api/admin/auth-status', (_req, res) => {
   const envConfigured = getEnvPasscode().length > 0;
   const stored = readStoredAdminSecret();
   const claimed = Boolean(stored);
-  const usernameRequired = envConfigured ? getEnvUsername().length > 0 : Boolean(stored?.username);
+  const usernameRequired = stored?.rotatedFromProfile
+    ? Boolean(stored.username)
+    : envConfigured
+      ? getEnvUsername().length > 0
+      : Boolean(stored?.username);
   res.json({ envConfigured, claimed, usernameRequired });
 });
 
@@ -3171,12 +3351,17 @@ app.post('/api/admin/claim', (req, res) => {
     hash,
     claimedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(ADMIN_SECRET_FILE, JSON.stringify(storedPayload, null, 2), 'utf8');
+  fs.writeFileSync(ADMIN_SECRET_FILE, JSON.stringify(storedPayload, null, 2), { mode: 0o600, encoding: 'utf8' });
 
   clearLoginFailures(req);
   const subject = cleanUser || 'admin-passcode';
   const store = readCmsStore();
   const nowIso = new Date().toISOString();
+  store.adminProfile = {
+    ...store.adminProfile,
+    username: cleanUser || store.adminProfile.username,
+    updatedAt: nowIso,
+  };
   store.auditLogs.unshift({
     id: `log-${Date.now()}`,
     actorId: subject,
@@ -3190,7 +3375,11 @@ app.post('/api/admin/claim', (req, res) => {
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
 
-  const session = issueAdminBearerToken(subject);
+  const session = issueAdminBearerToken(
+    subject,
+    store.adminProfile.sessionTtlHours,
+    store.adminProfile.credentialVersion
+  );
   res.json({
     token: session.token,
     expiresAt: session.expiresAt,
@@ -3216,8 +3405,12 @@ app.post('/api/admin/login', (req, res) => {
     return;
   }
 
-  const requiresUsername =
-    getEnvPasscode().length > 0 ? getEnvUsername().length > 0 : Boolean(readStoredAdminSecret()?.username);
+  const storedSecret = readStoredAdminSecret();
+  const requiresUsername = storedSecret?.rotatedFromProfile
+    ? Boolean(storedSecret.username)
+    : getEnvPasscode().length > 0
+      ? getEnvUsername().length > 0
+      : Boolean(storedSecret?.username);
   if (requiresUsername && !cleanUser) {
     res.status(400).json({ error: 'Please enter your Admin Username and Passcode.' });
     return;
@@ -3230,7 +3423,7 @@ app.post('/api/admin/login', (req, res) => {
   }
 
   clearLoginFailures(req);
-  const subject = cleanUser || getEnvUsername() || 'admin-passcode';
+  const subject = cleanUser || getActiveAdminUsername() || 'admin-passcode';
   const store = readCmsStore();
   const nowIso = new Date().toISOString();
   store.auditLogs.unshift({
@@ -3246,12 +3439,16 @@ app.post('/api/admin/login', (req, res) => {
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
 
-  const session = issueAdminBearerToken(subject);
+  const session = issueAdminBearerToken(
+    subject,
+    store.adminProfile.sessionTtlHours,
+    store.adminProfile.credentialVersion
+  );
   res.json({
     token: session.token,
     expiresAt: session.expiresAt,
     role: 'Super Admin',
-    username: cleanUser || getEnvUsername() || undefined,
+    username: cleanUser || getActiveAdminUsername() || undefined,
   });
 });
 
@@ -3313,12 +3510,16 @@ app.post('/api/staff/login', (req, res) => {
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
 
-  const session = issueStaffBearerToken({
-    id: account.id,
-    email: account.email,
-    name: account.name,
-    role: account.role,
-  });
+  const session = issueStaffBearerToken(
+    {
+      id: account.id,
+      email: account.email,
+      name: account.name,
+      role: account.role,
+      credentialVersion: account.credentialVersion ?? 1,
+    },
+    store.adminProfile.sessionTtlHours
+  );
 
   res.json({
     token: session.token,
@@ -3392,12 +3593,16 @@ app.post('/api/auth/login', (req, res) => {
     store.auditLogs = store.auditLogs.slice(0, 150);
     writeCmsStore(store);
 
-    const session = issueStaffBearerToken({
-      id: account.id,
-      email: account.email,
-      name: account.name,
-      role: account.role,
-    });
+    const session = issueStaffBearerToken(
+      {
+        id: account.id,
+        email: account.email,
+        name: account.name,
+        role: account.role,
+        credentialVersion: account.credentialVersion ?? 1,
+      },
+      store.adminProfile.sessionTtlHours
+    );
 
     res.json({
       mode: 'staff',
@@ -3424,7 +3629,7 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   clearLoginFailures(req);
-  const subject = cleanId || getEnvUsername() || 'admin-passcode';
+  const subject = cleanId || getActiveAdminUsername() || 'admin-passcode';
   const nowIso = new Date().toISOString();
   store.auditLogs.unshift({
     id: `log-${Date.now()}`,
@@ -3439,7 +3644,11 @@ app.post('/api/auth/login', (req, res) => {
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
 
-  const session = issueAdminBearerToken(subject);
+  const session = issueAdminBearerToken(
+    subject,
+    store.adminProfile.sessionTtlHours,
+    store.adminProfile.credentialVersion
+  );
   res.json({
     mode: 'admin',
     token: session.token,
@@ -3493,6 +3702,10 @@ app.post('/api/staff/change-password', (req, res) => {
     return;
   }
   const account = store.staffAccounts[idx];
+  if ((staffSess.ver ?? 1) < (account.credentialVersion ?? 1)) {
+    res.status(401).json({ error: 'Your staff session was rotated. Please sign in again.' });
+    return;
+  }
   const candidateHash = hashPasscode(currentPassword, account.passwordSalt);
   const a = Buffer.from(candidateHash, 'hex');
   const b = Buffer.from(account.passwordHash, 'hex');
@@ -3506,10 +3719,12 @@ app.post('/api/staff/change-password', (req, res) => {
   const nowIso = new Date().toISOString();
   const nextSalt = crypto.randomBytes(16).toString('hex');
   const nextHash = hashPasscode(newPassword, nextSalt);
+  const nextVer = (account.credentialVersion ?? 1) + 1;
   store.staffAccounts[idx] = {
     ...account,
     passwordSalt: nextSalt,
     passwordHash: nextHash,
+    credentialVersion: nextVer,
     updatedAt: nowIso,
   };
   store.auditLogs.unshift({
@@ -3524,7 +3739,582 @@ app.post('/api/staff/change-password', (req, res) => {
   });
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
-  res.json({ ok: true });
+
+  const session = issueStaffBearerToken(
+    {
+      id: account.id,
+      email: account.email,
+      name: account.name,
+      role: account.role,
+      credentialVersion: nextVer,
+    },
+    store.adminProfile.sessionTtlHours
+  );
+  res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
+});
+
+// --- Admin & Staff Self-Service Profile, Preferences & Credential Center ---
+const ALLOWED_PROFILE_LANGUAGES = new Set(['en', 'es', 'fr', 'de', 'ja', 'bn', 'hi', 'ar']);
+
+function filterSecurityAuditLogs(store: ServerCmsStore, actor: AuthorizedActor) {
+  const securityActions = new Set([
+    'ADMIN_LOGIN',
+    'ADMIN_CLAIM',
+    'ADMIN_PROFILE_UPDATE',
+    'ADMIN_CREDENTIALS_ROTATED',
+    'ADMIN_CREDENTIALS_RESET',
+    'STAFF_LOGIN',
+    'STAFF_PASSWORD_CHANGE',
+    'PROFILE_UPDATED',
+    'SESSIONS_REVOKED',
+  ]);
+  return store.auditLogs
+    .filter((log) => {
+      if (!securityActions.has(String(log.action || ''))) return false;
+      if (actor.role === 'Super Admin') return true;
+      return String(log.actorId || '') === actor.id || String(log.targetId || '') === actor.id;
+    })
+    .slice(0, 25);
+}
+
+async function buildAccountProfilePayload(req: Request, store: ServerCmsStore, actor: AuthorizedActor) {
+  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
+  const adminSess = verifyAdminBearerToken(req, minAdminVer);
+  const staffSess = adminSess ? null : verifyStaffBearerToken(req);
+  const fbUser = !adminSess && !staffSess ? await verifyFirebaseBearerToken(req) : null;
+
+  const storedSecret = readStoredAdminSecret();
+  const envConfigured = getEnvPasscode().length > 0;
+  const activeUsername = getActiveAdminUsername();
+  const isEphemeralServerless = Boolean(process.env.VERCEL);
+
+  const clientIp = getClientIp(req);
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 180);
+
+  if (staffSess || (!adminSess && actor.role !== 'Super Admin')) {
+    const staffAcc = store.staffAccounts.find(
+      (a) =>
+        (staffSess && a.id === staffSess.sub) ||
+        (actor.email && a.email.toLowerCase() === actor.email.toLowerCase())
+    );
+    return {
+      profile: {
+        accountType: 'staff' as const,
+        id: staffAcc?.id || actor.id,
+        displayName: staffAcc?.name || actor.displayName,
+        username: staffAcc?.email || actor.email,
+        email: staffAcc?.email || actor.email,
+        role: staffAcc?.role || actor.role,
+        title: staffAcc?.title || '',
+        department: staffAcc?.department || '',
+        bio: staffAcc?.bio || '',
+        avatarUrl: staffAcc?.avatarUrl || '',
+        phone: staffAcc?.phone || '',
+        location: staffAcc?.location || '',
+        timezone: staffAcc?.timezone || 'Asia/Dhaka',
+        preferredLanguage: (staffAcc?.preferredLanguage || 'en') as string,
+        socialLinks: staffAcc?.socialLinks || {},
+        notifications: {
+          breakingAlerts: staffAcc?.notifications?.breakingAlerts ?? true,
+          commentModeration: staffAcc?.notifications?.commentModeration ?? true,
+          subscriberDigest: staffAcc?.notifications?.subscriberDigest ?? false,
+          securityLogins: staffAcc?.notifications?.securityLogins ?? true,
+        },
+        sessionTtlHours: store.adminProfile.sessionTtlHours || 8,
+        credentialVersion: staffAcc?.credentialVersion ?? 1,
+        authSource: 'staff' as const,
+        envConfigured,
+        canEditUsernameAndPasscode: false,
+        isEphemeralServerless,
+        updatedAt: staffAcc?.updatedAt || staffAcc?.createdAt || new Date().toISOString(),
+      },
+      session: {
+        authMethod: staffSess ? ('staff_credentials' as const) : ('google_firebase' as const),
+        expiresAt: staffSess?.exp || null,
+        clientIp,
+        userAgent,
+        firebaseEmail: fbUser?.email || null,
+      },
+      securityLogs: filterSecurityAuditLogs(store, actor),
+    };
+  }
+
+  const ap = normalizeAdminProfileStore(store.adminProfile);
+  const authSource = storedSecret?.rotatedFromProfile
+    ? ('profile_override' as const)
+    : envConfigured
+      ? ('env' as const)
+      : storedSecret
+        ? ('claimed' as const)
+        : ('google' as const);
+
+  return {
+    profile: {
+      accountType: fbUser && !adminSess ? ('google' as const) : ('admin' as const),
+      id: actor.id,
+      displayName: ap.displayName,
+      username: activeUsername,
+      email: ap.email || fbUser?.email || 'admin@binduz.news',
+      role: 'Super Admin',
+      title: ap.title,
+      department: ap.department,
+      bio: ap.bio,
+      avatarUrl: ap.avatarUrl || '',
+      phone: ap.phone || '',
+      location: ap.location || '',
+      timezone: ap.timezone,
+      preferredLanguage: ap.preferredLanguage,
+      socialLinks: ap.socialLinks || {},
+      notifications: ap.notifications,
+      sessionTtlHours: ap.sessionTtlHours,
+      credentialVersion: ap.credentialVersion,
+      authSource,
+      envConfigured,
+      canEditUsernameAndPasscode: actor.role === 'Super Admin',
+      isEphemeralServerless,
+      updatedAt: ap.updatedAt,
+      updatedBy: ap.updatedBy,
+    },
+    session: {
+      authMethod: adminSess ? ('admin_credentials' as const) : ('google_firebase' as const),
+      expiresAt: adminSess?.exp || null,
+      clientIp,
+      userAgent,
+      firebaseEmail: fbUser?.email || null,
+    },
+    securityLogs: filterSecurityAuditLogs(store, actor),
+  };
+}
+
+app.get('/api/profile/me', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const actor = await verifyAnyAuthorizedStaff(req);
+  if (!actor || !actor.permissions.canAccessNewsroom) {
+    res.status(401).json({ error: 'Authorized CMS sign-in required to load profile.' });
+    return;
+  }
+  const store = readCmsStore();
+  res.json(await buildAccountProfilePayload(req, store, actor));
+});
+
+app.put('/api/profile/me', async (req, res) => {
+  const actor = await verifyAnyAuthorizedStaff(req);
+  if (!actor || !actor.permissions.canAccessNewsroom) {
+    res.status(401).json({ error: 'Authorized CMS sign-in required to update profile.' });
+    return;
+  }
+
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const displayName = sanitizePlainText(body.displayName, 80);
+  if (displayName.length < 2) {
+    res.status(400).json({ error: 'Display name must be at least 2 characters.' });
+    return;
+  }
+
+  const title = sanitizePlainText(body.title, 100);
+  const department = sanitizePlainText(body.department, 100);
+  const bio = sanitizePlainText(body.bio, 600);
+  const phone = sanitizePlainText(body.phone, 40);
+  const location = sanitizePlainText(body.location, 100);
+  const timezone = sanitizePlainText(body.timezone, 64) || 'Asia/Dhaka';
+  const rawAvatar = String(body.avatarUrl ?? '').trim();
+  const avatarUrl = rawAvatar ? sanitizeClientMediaUrl(rawAvatar) : '';
+  if (rawAvatar && !avatarUrl) {
+    res.status(400).json({ error: 'Avatar URL must be a valid https://, http://, or /uploads/ media path.' });
+    return;
+  }
+
+  const rawLang = String(body.preferredLanguage || 'en').trim().toLowerCase();
+  const preferredLanguage = ALLOWED_PROFILE_LANGUAGES.has(rawLang) ? rawLang : 'en';
+
+  const rawSocial = (body.socialLinks && typeof body.socialLinks === 'object' ? body.socialLinks : {}) as Record<string, unknown>;
+  const socialX = sanitizePlainText(rawSocial.x, 120);
+  const socialLinkedin = rawSocial.linkedin ? sanitizeClientMediaUrl(rawSocial.linkedin) : '';
+  const socialWebsite = rawSocial.website ? sanitizeClientMediaUrl(rawSocial.website) : '';
+  if ((rawSocial.linkedin && !socialLinkedin) || (rawSocial.website && !socialWebsite)) {
+    res.status(400).json({ error: 'LinkedIn and Website links must be valid http:// or https:// URLs.' });
+    return;
+  }
+
+  const rawNotif = (body.notifications && typeof body.notifications === 'object' ? body.notifications : {}) as Record<string, unknown>;
+  const notifications = {
+    breakingAlerts: rawNotif.breakingAlerts !== false,
+    commentModeration: rawNotif.commentModeration !== false,
+    subscriberDigest: Boolean(rawNotif.subscriberDigest),
+    securityLogins: rawNotif.securityLogins !== false,
+  };
+
+  const store = readCmsStore();
+  const nowIso = new Date().toISOString();
+  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
+  const adminSess = verifyAdminBearerToken(req, minAdminVer);
+  const staffSess = adminSess ? null : verifyStaffBearerToken(req);
+
+  if (staffSess || actor.role !== 'Super Admin') {
+    const staffIdx = store.staffAccounts.findIndex(
+      (a) =>
+        (staffSess && a.id === staffSess.sub) ||
+        (actor.email && a.email.toLowerCase() === actor.email.toLowerCase())
+    );
+    if (staffIdx < 0) {
+      res.status(404).json({ error: 'Staff profile record not found on server.' });
+      return;
+    }
+    const existingAcc = store.staffAccounts[staffIdx];
+    store.staffAccounts[staffIdx] = {
+      ...existingAcc,
+      name: displayName,
+      title,
+      department,
+      bio,
+      avatarUrl,
+      phone,
+      location,
+      timezone,
+      preferredLanguage,
+      socialLinks: { x: socialX, linkedin: socialLinkedin, website: socialWebsite },
+      notifications,
+      updatedAt: nowIso,
+    };
+    store.auditLogs.unshift({
+      id: `log-${Date.now()}`,
+      actorId: existingAcc.id,
+      actorRole: existingAcc.role,
+      action: 'PROFILE_UPDATED',
+      targetType: 'profile',
+      targetId: existingAcc.id,
+      details: `${displayName} (${existingAcc.email}) updated personal staff profile & preferences.`,
+      createdAt: nowIso,
+    });
+    store.auditLogs = store.auditLogs.slice(0, 150);
+    writeCmsStore(store);
+
+    const payload = await buildAccountProfilePayload(req, store, actor);
+    res.json({ ok: true, ...payload, account: sanitizeStaffAccount(store.staffAccounts[staffIdx]) });
+    return;
+  }
+
+  // Super Admin profile update
+  const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : store.adminProfile.email;
+  if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    res.status(400).json({ error: 'Enter a valid administrator contact email address.' });
+    return;
+  }
+  const requestedTtl = Number(body.sessionTtlHours);
+  const sessionTtlHours = Number.isFinite(requestedTtl)
+    ? Math.min(72, Math.max(1, Math.round(requestedTtl)))
+    : store.adminProfile.sessionTtlHours || 8;
+
+  store.adminProfile = {
+    ...store.adminProfile,
+    displayName,
+    email: rawEmail || store.adminProfile.email,
+    title,
+    department,
+    bio,
+    avatarUrl,
+    phone,
+    location,
+    timezone,
+    preferredLanguage,
+    socialLinks: { x: socialX, linkedin: socialLinkedin, website: socialWebsite },
+    notifications,
+    sessionTtlHours,
+    updatedAt: nowIso,
+    updatedBy: actor.id,
+  };
+  store.auditLogs.unshift({
+    id: `log-${Date.now()}`,
+    actorId: actor.id,
+    actorRole: 'Super Admin',
+    action: 'ADMIN_PROFILE_UPDATE',
+    targetType: 'profile',
+    targetId: actor.id,
+    details: `Administrator profile & workspace preferences updated (${displayName}, ${timezone}, ${sessionTtlHours}h TTL).`,
+    createdAt: nowIso,
+  });
+  store.auditLogs = store.auditLogs.slice(0, 150);
+  writeCmsStore(store);
+
+  const payload = await buildAccountProfilePayload(req, store, actor);
+  res.json({ ok: true, ...payload });
+});
+
+app.post('/api/admin/profile/credentials', async (req, res) => {
+  if (checkLoginLockout(req, res)) return;
+  const actor = await verifyAnyAuthorizedStaff(req);
+  if (!actor) {
+    res.status(401).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  if (actor.role !== 'Super Admin') {
+    res.status(403).json({ error: 'Only Super Admin can update administrator login credentials.' });
+    return;
+  }
+
+  const store = readCmsStore();
+  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
+  const adminSess = verifyAdminBearerToken(req, minAdminVer);
+  const fbUser = !adminSess ? await verifyFirebaseBearerToken(req) : null;
+  const isVerifiedGoogleSuperAdmin = Boolean(
+    fbUser?.email_verified && (fbUser.email || '').toLowerCase() === 'nioooleo@gmail.com'
+  );
+
+  const {
+    currentPasscode,
+    newUsername,
+    newPasscode,
+    confirmPasscode,
+    revokeOtherSessions,
+  } = req.body ?? {};
+
+  const currentUser = getActiveAdminUsername();
+  const cleanCurrentPass = typeof currentPasscode === 'string' ? currentPasscode.trim() : '';
+  const cleanNewUser = typeof newUsername === 'string' ? newUsername.trim() : '';
+  const cleanNewPass = typeof newPasscode === 'string' ? newPasscode.trim() : '';
+  const cleanConfirm = typeof confirmPasscode === 'string' ? confirmPasscode.trim() : '';
+
+  if (!isVerifiedGoogleSuperAdmin) {
+    if (!cleanCurrentPass || !verifyAdminCredentials(currentUser, cleanCurrentPass)) {
+      recordLoginFailure(req);
+      res.status(401).json({ error: 'Current passcode is incorrect.' });
+      return;
+    }
+  }
+
+  const targetUsername = cleanNewUser || currentUser;
+  if (!isValidAdminUsernameFormat(targetUsername)) {
+    res.status(400).json({
+      error: 'Admin username must be 2–64 characters using letters, numbers, dots, underscores, or hyphens.',
+    });
+    return;
+  }
+
+  if (cleanNewPass) {
+    if (!isStrongPasscode(cleanNewPass)) {
+      res.status(400).json({
+        error: 'New passcode must be 8–128 characters and include at least two character types (letters, numbers, or symbols).',
+      });
+      return;
+    }
+    if (cleanConfirm && cleanNewPass !== cleanConfirm) {
+      res.status(400).json({ error: 'New passcode and confirmation do not match.' });
+      return;
+    }
+  } else if (!cleanCurrentPass && !readStoredAdminSecret()) {
+    res.status(400).json({ error: 'Enter a new strong passcode (8+ characters).' });
+    return;
+  }
+
+  clearLoginFailures(req);
+  const nowIso = new Date().toISOString();
+  const prevSecret = readStoredAdminSecret();
+
+  let nextSalt = prevSecret?.salt || '';
+  let nextHash = prevSecret?.hash || '';
+  if (cleanNewPass) {
+    nextSalt = crypto.randomBytes(16).toString('hex');
+    nextHash = hashPasscode(cleanNewPass, nextSalt);
+  } else if (!nextSalt || !nextHash || !prevSecret?.rotatedFromProfile) {
+    // Re-hash the verified current passcode so username updates work cleanly without changing password
+    nextSalt = crypto.randomBytes(16).toString('hex');
+    nextHash = hashPasscode(cleanCurrentPass, nextSalt);
+  }
+
+  const updatedSecret: StoredAdminSecret = {
+    username: targetUsername,
+    salt: nextSalt,
+    hash: nextHash,
+    claimedAt: prevSecret?.claimedAt || nowIso,
+    updatedAt: nowIso,
+    rotatedFromProfile: true,
+  };
+  fs.writeFileSync(ADMIN_SECRET_FILE, JSON.stringify(updatedSecret, null, 2), { mode: 0o600, encoding: 'utf8' });
+
+  const shouldBumpVersion = revokeOtherSessions !== false;
+  const nextVer = shouldBumpVersion
+    ? (store.adminProfile.credentialVersion || 1) + 1
+    : store.adminProfile.credentialVersion || 1;
+
+  store.adminProfile = {
+    ...store.adminProfile,
+    username: targetUsername,
+    credentialVersion: nextVer,
+    updatedAt: nowIso,
+    updatedBy: targetUsername,
+  };
+  store.auditLogs.unshift({
+    id: `log-${Date.now()}`,
+    actorId: targetUsername,
+    actorRole: 'Super Admin',
+    action: 'ADMIN_CREDENTIALS_ROTATED',
+    targetType: 'auth',
+    targetId: targetUsername,
+    details: `Super Admin credentials updated (username: ${targetUsername}${cleanNewPass ? ', passcode rotated' : ''}${shouldBumpVersion ? ', other sessions invalidated' : ''}).`,
+    createdAt: nowIso,
+  });
+  store.auditLogs = store.auditLogs.slice(0, 150);
+  writeCmsStore(store);
+
+  const session = issueAdminBearerToken(targetUsername, store.adminProfile.sessionTtlHours, nextVer);
+  const payload = await buildAccountProfilePayload(req, store, actor);
+
+  res.json({
+    ok: true,
+    token: session.token,
+    expiresAt: session.expiresAt,
+    username: targetUsername,
+    ...payload,
+  });
+});
+
+app.post('/api/admin/profile/reset-credentials', async (req, res) => {
+  const actor = await verifyAnyAuthorizedStaff(req);
+  if (!actor) {
+    res.status(401).json({ error: 'Super Admin authentication required.' });
+    return;
+  }
+  if (actor.role !== 'Super Admin') {
+    res.status(403).json({ error: 'Only Super Admin can reset administrator credentials.' });
+    return;
+  }
+  if (getEnvPasscode().length === 0) {
+    res.status(400).json({ error: 'No host environment passcode is configured to revert to.' });
+    return;
+  }
+
+  try {
+    if (fs.existsSync(ADMIN_SECRET_FILE)) {
+      fs.unlinkSync(ADMIN_SECRET_FILE);
+    }
+  } catch {
+    // ignore unlink race
+  }
+
+  const store = readCmsStore();
+  const nowIso = new Date().toISOString();
+  const envUser = getEnvUsername() || 'admin';
+  const nextVer = (store.adminProfile.credentialVersion || 1) + 1;
+  store.adminProfile = {
+    ...store.adminProfile,
+    username: envUser,
+    credentialVersion: nextVer,
+    updatedAt: nowIso,
+    updatedBy: actor.id,
+  };
+  store.auditLogs.unshift({
+    id: `log-${Date.now()}`,
+    actorId: envUser,
+    actorRole: 'Super Admin',
+    action: 'ADMIN_CREDENTIALS_RESET',
+    targetType: 'auth',
+    targetId: envUser,
+    details: `Reverted administrator sign-in back to host environment credentials (${envUser}).`,
+    createdAt: nowIso,
+  });
+  store.auditLogs = store.auditLogs.slice(0, 150);
+  writeCmsStore(store);
+
+  const session = issueAdminBearerToken(envUser, store.adminProfile.sessionTtlHours, nextVer);
+  const payload = await buildAccountProfilePayload(req, store, actor);
+  res.json({
+    ok: true,
+    token: session.token,
+    expiresAt: session.expiresAt,
+    username: envUser,
+    ...payload,
+  });
+});
+
+app.post('/api/profile/sessions/revoke', async (req, res) => {
+  const actor = await verifyAnyAuthorizedStaff(req);
+  if (!actor || !actor.permissions.canAccessNewsroom) {
+    res.status(401).json({ error: 'Authorized session required.' });
+    return;
+  }
+
+  const store = readCmsStore();
+  const nowIso = new Date().toISOString();
+  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
+  const adminSess = verifyAdminBearerToken(req, minAdminVer);
+  const staffSess = adminSess ? null : verifyStaffBearerToken(req);
+
+  if (staffSess) {
+    const idx = store.staffAccounts.findIndex((a) => a.id === staffSess.sub && a.status === 'active');
+    if (idx < 0) {
+      res.status(404).json({ error: 'Active staff account not found.' });
+      return;
+    }
+    const nextVer = (store.staffAccounts[idx].credentialVersion ?? 1) + 1;
+    store.staffAccounts[idx] = {
+      ...store.staffAccounts[idx],
+      credentialVersion: nextVer,
+      updatedAt: nowIso,
+    };
+    store.auditLogs.unshift({
+      id: `log-${Date.now()}`,
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: 'SESSIONS_REVOKED',
+      targetType: 'auth',
+      targetId: actor.id,
+      details: `${actor.displayName} invalidated all other active staff sessions.`,
+      createdAt: nowIso,
+    });
+    store.auditLogs = store.auditLogs.slice(0, 150);
+    writeCmsStore(store);
+
+    const session = issueStaffBearerToken(
+      {
+        id: store.staffAccounts[idx].id,
+        email: store.staffAccounts[idx].email,
+        name: store.staffAccounts[idx].name,
+        role: store.staffAccounts[idx].role,
+        credentialVersion: nextVer,
+      },
+      store.adminProfile.sessionTtlHours
+    );
+    const payload = await buildAccountProfilePayload(req, store, actor);
+    res.json({ ok: true, mode: 'staff', token: session.token, expiresAt: session.expiresAt, ...payload });
+    return;
+  }
+
+  if (actor.role !== 'Super Admin') {
+    res.status(403).json({ error: 'Super Admin session required.' });
+    return;
+  }
+
+  const nextVer = (store.adminProfile.credentialVersion || 1) + 1;
+  store.adminProfile = {
+    ...store.adminProfile,
+    credentialVersion: nextVer,
+    updatedAt: nowIso,
+    updatedBy: actor.id,
+  };
+  store.auditLogs.unshift({
+    id: `log-${Date.now()}`,
+    actorId: actor.id,
+    actorRole: 'Super Admin',
+    action: 'SESSIONS_REVOKED',
+    targetType: 'auth',
+    targetId: actor.id,
+    details: 'Super Admin rotated session epoch and signed out all other devices.',
+    createdAt: nowIso,
+  });
+  store.auditLogs = store.auditLogs.slice(0, 150);
+  writeCmsStore(store);
+
+  const subject = adminSess?.sub || getActiveAdminUsername();
+  const refreshed = adminSess
+    ? issueAdminBearerToken(subject, store.adminProfile.sessionTtlHours, nextVer)
+    : null;
+  const payload = await buildAccountProfilePayload(req, store, actor);
+  res.json({
+    ok: true,
+    mode: 'admin',
+    ...(refreshed ? { token: refreshed.token, expiresAt: refreshed.expiresAt, username: subject } : {}),
+    ...payload,
+  });
 });
 
 // --- Live Verified Journalism Feeds & Weather ---

@@ -50,7 +50,8 @@ export type DashboardOverviewTabId =
   | 'automation'
   | 'seo'
   | 'system'
-  | 'governance';
+  | 'governance'
+  | 'profile';
 
 interface DashboardOverviewProps {
   availableTabIds: DashboardOverviewTabId[];

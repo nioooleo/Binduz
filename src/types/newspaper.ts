@@ -782,7 +782,8 @@ export interface DashboardIntent {
     | 'wires'
     | 'staff'
     | 'audit'
-    | 'system';
+    | 'system'
+    | 'profile';
   sectionId?: string;
   pageId?: string;
   area?: 'header' | 'footer' | 'theme';
@@ -974,6 +975,54 @@ export interface BureauLocation {
   timezone: string;
 }
 
+export interface AccountNotificationPreferences {
+  breakingAlerts: boolean;
+  commentModeration: boolean;
+  subscriberDigest: boolean;
+  securityLogins: boolean;
+}
+
+export interface AccountSocialLinks {
+  x?: string;
+  linkedin?: string;
+  website?: string;
+}
+
+export interface AdminProfileData {
+  accountType: 'admin' | 'staff' | 'google';
+  id: string;
+  displayName: string;
+  username: string;
+  email: string;
+  role: RoleName;
+  title: string;
+  department: string;
+  bio: string;
+  avatarUrl?: string;
+  phone?: string;
+  location?: string;
+  timezone: string;
+  preferredLanguage: LanguageCode;
+  socialLinks: AccountSocialLinks;
+  notifications: AccountNotificationPreferences;
+  sessionTtlHours: number;
+  credentialVersion: number;
+  authSource: 'env' | 'profile_override' | 'claimed' | 'google' | 'staff';
+  envConfigured: boolean;
+  canEditUsernameAndPasscode: boolean;
+  isEphemeralServerless?: boolean;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface AccountSessionInfo {
+  authMethod: 'admin_credentials' | 'staff_credentials' | 'google_firebase';
+  expiresAt?: number | null;
+  clientIp?: string;
+  userAgent?: string;
+  firebaseEmail?: string | null;
+}
+
 export interface StaffAccount {
   id: string;
   name: string;
@@ -981,6 +1030,14 @@ export interface StaffAccount {
   role: RoleName;
   title?: string;
   department?: string;
+  bio?: string;
+  avatarUrl?: string;
+  phone?: string;
+  location?: string;
+  timezone?: string;
+  preferredLanguage?: LanguageCode;
+  socialLinks?: AccountSocialLinks;
+  notifications?: Partial<AccountNotificationPreferences>;
   status: 'active' | 'suspended';
   createdAt: string;
   updatedAt?: string;
