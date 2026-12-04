@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   User,
@@ -257,7 +257,7 @@ interface NewspaperContextValue {
   saveManagedCategories: (categories: ManagedCategory[]) => Promise<void>;
   saveManagedTopics: (topics: ManagedTopic[]) => Promise<void>;
   saveManagedTags: (tags: ManagedTag[]) => Promise<void>;
-  saveSiteSettings: (settings: Partial<SiteSettings>) => Promise<void>;
+  saveSiteSettings: (settings: Partial<SiteSettings>) => Promise<{ ok: boolean; error?: string }>;
   saveRolePermissions: (matrix: RolePermissionConfig[]) => Promise<void>;
   saveRssFeeds: (feeds: RssFeedSource[]) => Promise<void>;
 
@@ -507,6 +507,88 @@ async function safeReadJsonResponse<T = Record<string, unknown>>(
   }
 }
 
+async function prepareImageFileForUpload(
+  file: File,
+  hint?: { aspectRatio?: MediaAsset['aspectRatio']; title?: string }
+): Promise<File> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return file;
+  const lowerName = (file.name || '').toLowerCase();
+  const lowerType = (file.type || '').toLowerCase();
+  const isSvg = lowerType === 'image/svg+xml' || lowerName.endsWith('.svg');
+  const isAnimatedGif = lowerType === 'image/gif' || lowerName.endsWith('.gif');
+  const isIco =
+    lowerType === 'image/x-icon' ||
+    lowerType === 'image/vnd.microsoft.icon' ||
+    lowerName.endsWith('.ico');
+  const isConvertibleBitmap =
+    lowerType === 'image/avif' ||
+    lowerType === 'image/bmp' ||
+    lowerType === 'image/tiff' ||
+    /\.(avif|bmp|tiff?)$/i.test(lowerName);
+  const isStandardBitmap =
+    lowerType.startsWith('image/') ||
+    /\.(png|jpe?g|jfif|webp)$/i.test(lowerName);
+
+  if (isAnimatedGif || (isIco && file.size <= 700 * 1024)) {
+    return file;
+  }
+  if (!isSvg && !isConvertibleBitmap && !(isStandardBitmap && file.size > 700 * 1024)) {
+    return file;
+  }
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image decode failed'));
+        el.src = objectUrl;
+      });
+      const srcW = Math.max(1, img.naturalWidth || 512);
+      const srcH = Math.max(1, img.naturalHeight || 512);
+      const isSquareIcon =
+        hint?.aspectRatio === '1:1' || /favicon|icon|avatar|logo/i.test(hint?.title || lowerName);
+      let maxDim = isSquareIcon ? 512 : 1600;
+      const preferPng = isSvg || isIco || (isSquareIcon && (lowerType === 'image/png' || lowerName.endsWith('.png')));
+
+      for (let pass = 0; pass < 4; pass++) {
+        const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+        const w = Math.max(1, Math.round(srcW * scale));
+        const h = Math.max(1, Math.round(srcH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return file;
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const targetMime = preferPng && pass === 0 ? 'image/png' : 'image/jpeg';
+        const quality = targetMime === 'image/jpeg' ? Math.max(0.68, 0.9 - pass * 0.08) : undefined;
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), targetMime, quality)
+        );
+        if (!blob) break;
+        if (blob.size <= 720 * 1024 || pass === 3) {
+          const base = (file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
+          const outExt = targetMime === 'image/png' ? 'png' : 'jpg';
+          return new File([blob], `${base}.${outExt}`, {
+            type: targetMime,
+            lastModified: Date.now(),
+          });
+        }
+        maxDim = Math.max(256, Math.round(maxDim * 0.72));
+      }
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    // Fallback to original file if browser canvas cannot decode
+  }
+  return file;
+}
+
 export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -515,6 +597,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [staffToken, setStaffToken] = useState<string | null>(null); // Strictly memory-only
   const [staffProfile, setStaffProfile] = useState<StaffAccount | null>(null);
   const [accountProfile, setAccountProfile] = useState<AdminProfileData | null>(null);
+  const hasServerSiteSettingsRef = useRef(false);
   const [accountSession, setAccountSession] = useState<AccountSessionInfo | null>(null);
   const [profileSecurityLogs, setProfileSecurityLogs] = useState<AuditLogItem[]>([]);
   const [adminAuthStatus, setAdminAuthStatus] = useState<{
@@ -851,7 +934,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     if (Array.isArray(s.rolePermissions) && s.rolePermissions.length > 0) {
       setRolePermissionMatrix(s.rolePermissions as RolePermissionConfig[]);
     }
-    if (s.siteSettings && typeof s.siteSettings === 'object') {
+    if (s.siteSettings && typeof s.siteSettings === 'object' && Object.keys(s.siteSettings).length > 0) {
+      hasServerSiteSettingsRef.current = true;
       const incoming = s.siteSettings as Partial<SiteSettings>;
       const rawName = String(incoming.siteName || '').trim();
       const isLegacyBrand = !rawName || /^(binduz|iconpsotbd)$/i.test(rawName);
@@ -1110,29 +1194,32 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     }
 
     const customFav = safeAsset(siteSettings.faviconUrl);
-    const isDefaultPngFav = !customFav || customFav === '/favicon-48x48.png' || customFav === '/favicon.ico';
-    if (!isDefaultPngFav) {
-      const faviconHref = customFav;
-      const cleanFavPath = faviconHref.split('?')[0].toLowerCase();
-      const favType = cleanFavPath.endsWith('.svg')
-        ? 'image/svg+xml'
-        : cleanFavPath.endsWith('.ico')
-          ? 'image/x-icon'
-          : cleanFavPath.endsWith('.png')
-            ? 'image/png'
-            : cleanFavPath.endsWith('.webp')
-              ? 'image/webp'
-              : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')
-                ? 'image/jpeg'
-                : '';
-      const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
-      if (iconLinks.length > 0) {
-        iconLinks.forEach((lnk) => {
-          lnk.setAttribute('href', faviconHref);
-          if (favType) lnk.setAttribute('type', favType);
-          else lnk.removeAttribute('type');
-        });
-      }
+    const faviconHref = customFav || '/favicon-48x48.png';
+    const cleanFavPath = faviconHref.split('?')[0].toLowerCase();
+    const favType = cleanFavPath.endsWith('.svg')
+      ? 'image/svg+xml'
+      : cleanFavPath.endsWith('.ico')
+        ? 'image/x-icon'
+        : cleanFavPath.endsWith('.png')
+          ? 'image/png'
+          : cleanFavPath.endsWith('.webp')
+            ? 'image/webp'
+            : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg') || cleanFavPath.endsWith('.jfif')
+              ? 'image/jpeg'
+              : '';
+    const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
+    if (iconLinks.length > 0) {
+      iconLinks.forEach((lnk) => {
+        lnk.setAttribute('href', faviconHref);
+        if (favType) lnk.setAttribute('type', favType);
+        else lnk.removeAttribute('type');
+      });
+    } else {
+      const iconEl = document.createElement('link');
+      iconEl.setAttribute('rel', 'icon');
+      iconEl.setAttribute('href', faviconHref);
+      if (favType) iconEl.setAttribute('type', favType);
+      document.head.appendChild(iconEl);
     }
 
     const touchHref = safeAsset(siteSettings.siteIconUrl) || '/apple-touch-icon.png';
@@ -1800,7 +1887,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     const unsubSettings = onSnapshot(
       doc(db, 'settings', 'global'),
       (snap) => {
-        if (snap.exists()) {
+        if (snap.exists() && !hasServerSiteSettingsRef.current) {
           const fbSettings = snap.data() as Partial<SiteSettings>;
           const rawName = String(fbSettings.siteName || '').trim();
           const isLegacyBrand = !rawName || /^(binduz|iconpsotbd)$/i.test(rawName);
@@ -2750,7 +2837,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             : draft.publishedAt,
       };
 
-      await mutateServerCms('save_article', normalized);
+      try {
+        await mutateServerCms('save_article', normalized);
+      } catch (err) {
+        pushToast('Save Article Failed', err instanceof Error ? err.message : 'Unable to save post.');
+        return null;
+      }
 
       if (user) {
         try {
@@ -2967,7 +3059,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             : pageDraft.publishedAt,
       };
 
-      await mutateServerCms('save_page', page);
+      try {
+        await mutateServerCms('save_page', page);
+      } catch (err) {
+        pushToast('Save Page Failed', err instanceof Error ? err.message : 'Unable to save page.');
+        return null;
+      }
 
       if (user) {
         try {
@@ -3036,7 +3133,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       if (!isStaffAuthenticated) return;
       const ordered = sections.map((s, idx) => ({ ...s, orderIndex: idx }));
       setHomepageSections(ordered);
-      await mutateServerCms('save_homepage_sections', { sections: ordered });
+      try {
+        await mutateServerCms('save_homepage_sections', { sections: ordered });
+      } catch (err) {
+        pushToast('Save Layout Failed', err instanceof Error ? err.message : 'Unable to save homepage layout.');
+        return;
+      }
 
       if (user) {
         try {
@@ -3080,7 +3182,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       if (!isStaffAuthenticated) return;
       const ordered = items.map((item, idx) => ({ ...item, orderIndex: idx }));
       setNavigationItems(ordered);
-      await mutateServerCms('save_navigation', { items: ordered });
+      try {
+        await mutateServerCms('save_navigation', { items: ordered });
+      } catch (err) {
+        pushToast('Save Menus Failed', err instanceof Error ? err.message : 'Unable to save menus.');
+        return;
+      }
 
       if (user) {
         try {
@@ -3109,8 +3216,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   );
 
   const saveSiteSettings = useCallback(
-    async (partial: Partial<SiteSettings>) => {
-      if (!isStaffAuthenticated) return;
+    async (partial: Partial<SiteSettings>): Promise<{ ok: boolean; error?: string }> => {
+      if (!isStaffAuthenticated) {
+        const msg = 'Administrator or editor session required to update site settings.';
+        pushToast('Sign In Required', msg);
+        return { ok: false, error: msg };
+      }
       const domainCandidate =
         typeof partial.primaryDomain === 'string'
           ? partial.primaryDomain.trim()
@@ -3138,8 +3249,15 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         },
         updatedBy: user?.uid || 'admin-desk',
       };
-      setSiteSettings(merged);
-      await mutateServerCms('save_settings', merged);
+      try {
+        await mutateServerCms('save_settings', merged);
+        hasServerSiteSettingsRef.current = true;
+        setSiteSettings(merged);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to save site settings.';
+        pushToast('Save Settings Failed', msg);
+        return { ok: false, error: msg };
+      }
 
       if (user) {
         try {
@@ -3154,7 +3272,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             headerCtaUrl: clampString(merged.headerCtaUrl || 'section:audio_news', 200),
             headerVariant: merged.headerVariant || 'classic',
             footerCopyright: clampString(merged.footerCopyright || '', 160),
-            footerBio: clampString(merged.footerBio || '', 320),
+            footerBio: clampString(merged.footerBio || '', 400),
             primaryColor: clampString(merged.primaryColor || '#E1262D', 24),
             secondaryColor: clampString(merged.secondaryColor || '#0D47FF', 24),
             headerBgColor: clampString(merged.headerBgColor || '', 24),
@@ -3177,6 +3295,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         }
       }
       pushToast('Appearance & Settings Saved', 'Live site theme and settings updated.');
+      return { ok: true };
     },
     [isStaffAuthenticated, siteSettings, user, mutateServerCms, pushToast]
   );
@@ -3452,28 +3571,41 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         pushToast('Session Required', 'Active staff token required for binary uploads.');
         return null;
       }
-      const safeName = file.name.replace(/[^\w.\-\s]/g, '').trim() || 'upload.bin';
+      const preparedFile = await prepareImageFileForUpload(file, meta);
+      const safeName = preparedFile.name.replace(/[^\w.\-\s]/g, '').trim() || 'upload.bin';
+      const declaredMime = preparedFile.type || file.type || 'application/octet-stream';
       try {
         const resp = await fetch('/api/cms/upload', {
           method: 'POST',
           headers: {
             ...headers,
-            'Content-Type': file.type || 'application/octet-stream',
-            'x-upload-mime': file.type || 'application/octet-stream',
+            'Content-Type': declaredMime,
+            'x-upload-mime': declaredMime,
             'x-upload-filename': safeName,
             ...(meta?.title ? { 'x-upload-title': meta.title.slice(0, 140) } : {}),
             ...(meta?.altText ? { 'x-upload-alt': meta.altText.slice(0, 200) } : {}),
             ...(meta?.aspectRatio ? { 'x-upload-ratio': meta.aspectRatio } : {}),
           },
-          body: file,
+          body: preparedFile,
         });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          pushToast('Upload Rejected', data.error || 'Could not upload file.');
+        const parsed = await safeReadJsonResponse<{
+          error?: string;
+          asset?: MediaAsset;
+          store?: Record<string, unknown>;
+        }>(resp);
+        if (!parsed.ok) {
+          const fallbackMsg =
+            parsed.status === 413
+              ? 'File exceeds live host upload limit (max ~4 MB for non-image binaries).'
+              : parsed.status === 401 || parsed.status === 403
+                ? 'Session expired or unauthorized. Please re-sign in to upload.'
+                : `Upload failed (HTTP ${parsed.status}).`;
+          pushToast('Upload Rejected', parsed.data?.error || fallbackMsg);
           return null;
         }
+        const data = parsed.data || {};
         if (data.store) syncServerStoreIntoState(data.store);
-        const asset = data.asset as MediaAsset | undefined;
+        const asset = data.asset;
         if (asset) {
           pushToast(
             'File Uploaded',
@@ -3481,6 +3613,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           );
           return asset;
         }
+        pushToast('Upload Failed', 'Server accepted upload but did not return asset metadata.');
         return null;
       } catch (err) {
         pushToast('Upload Failed', err instanceof Error ? err.message : 'Network error during upload.');

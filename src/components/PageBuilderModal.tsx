@@ -1403,7 +1403,7 @@ export function PageBuilderModal({ initialPage, onClose, onSaved }: PageBuilderM
                                   {uploadingField === `imageUrl-${idx}` ? '...' : 'Upload'}
                                   <input
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/*,.ico,.jfif,.svg"
                                     className="sr-only"
                                     onChange={(e) =>
                                       void handleUploadBlockFile(e.target.files?.[0], 'imageUrl', idx)
@@ -1458,7 +1458,7 @@ export function PageBuilderModal({ initialPage, onClose, onSaved }: PageBuilderM
                           <span>{uploadingField === 'imageUrl' ? 'Uploading...' : 'Upload Image'}</span>
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/*,.ico,.jfif,.svg"
                             className="sr-only"
                             onChange={(e) => void handleUploadBlockFile(e.target.files?.[0], 'imageUrl')}
                           />
@@ -2000,7 +2000,7 @@ export function PageBuilderModal({ initialPage, onClose, onSaved }: PageBuilderM
                           <span>{uploadingField === 'ogImageUrl' ? 'Uploading...' : 'Upload'}</span>
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/*,.ico,.jfif,.svg"
                             className="sr-only"
                             onChange={(e) => void handleUploadBlockFile(e.target.files?.[0], 'ogImageUrl')}
                           />

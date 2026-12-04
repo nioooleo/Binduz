@@ -9,7 +9,9 @@ function isSafeHttpOrLocalUrl(url?: string): boolean {
   if (
     trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('/src/assets/') ||
-    trimmed.startsWith('/assets/')
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/favicon') ||
+    trimmed.startsWith('/pwa-')
   ) {
     return true;
   }

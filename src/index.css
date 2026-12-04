@@ -41,7 +41,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid #E1262D;
+    outline: 2px solid var(--brand-primary, #E1262D);
     outline-offset: 2px;
   }
 }
@@ -119,7 +119,7 @@
   float: left;
   margin-right: 0.75rem;
   margin-top: 0.25rem;
-  color: #E1262D;
+  color: var(--brand-primary, #E1262D);
 }
 
 [dir="rtl"] .drop-cap::first-letter {

@@ -372,8 +372,11 @@ export function AdminProfilePanel() {
     const file = ev.target.files?.[0];
     ev.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      pushToast('Invalid File', 'Please select a PNG, JPEG, WebP, or GIF image for your avatar.');
+    const isImageFile =
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|jfif|webp|gif|ico|svg|avif|bmp)$/i.test(file.name || '');
+    if (!isImageFile) {
+      pushToast('Invalid File', 'Please select a PNG, JPEG, WebP, GIF, or ICO image for your avatar.');
       return;
     }
     setUploadingAvatar(true);
@@ -393,6 +396,8 @@ export function AdminProfilePanel() {
           });
           if (saved.ok) {
             setProfileBanner({ ok: true, msg: 'Avatar uploaded and applied to your profile.' });
+          } else {
+            setProfileBanner({ ok: false, msg: saved.error || 'Avatar uploaded but failed to link to profile.' });
           }
         }
       }
@@ -411,19 +416,24 @@ export function AdminProfilePanel() {
       setCredBanner({ ok: false, msg: 'Enter your current passcode to verify identity.' });
       return;
     }
-    if (cleanUser && !/^[a-zA-Z0-9._-]{2,64}$/.test(cleanUser)) {
+    if (cleanUser && !/^[a-zA-Z0-9._@-]{2,64}$/.test(cleanUser)) {
       setCredBanner({
         ok: false,
-        msg: 'Username must be 2–64 characters using letters, numbers, dots, underscores, or hyphens.',
+        msg: 'Username must be 2–64 characters using letters, numbers, dots, underscores, @, or hyphens.',
       });
       return;
     }
     if (newPasscode.trim()) {
-      if (newPasscode.trim().length < 8) {
-        setCredBanner({ ok: false, msg: 'New passcode must be at least 8 characters.' });
+      const pass = newPasscode.trim();
+      const classes = [/[a-z]/.test(pass), /[A-Z]/.test(pass), /[0-9]/.test(pass), /[^a-zA-Z0-9]/.test(pass)].filter(Boolean).length;
+      if (pass.length < 8 || classes < 2) {
+        setCredBanner({
+          ok: false,
+          msg: 'New passcode must be 8–128 characters with at least two character types (letters, numbers, or symbols).',
+        });
         return;
       }
-      if (newPasscode.trim() !== confirmPasscode.trim()) {
+      if (pass !== confirmPasscode.trim()) {
         setCredBanner({ ok: false, msg: 'New passcode and confirmation do not match.' });
         return;
       }
@@ -573,7 +583,7 @@ export function AdminProfilePanel() {
             <input
               ref={avatarInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon,image/svg+xml,.jfif,.ico,.svg"
               onChange={handleAvatarUpload}
               className="hidden"
             />

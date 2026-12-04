@@ -174,24 +174,33 @@ const SESSION_SIGNING_SECRET = resolveSessionSigningSecret();
 app.use(express.json({ limit: '2mb' }));
 
 // Strict MIME allowlist for safe newsroom uploads (blocks SVG, HTML, JS, executables)
+const UPLOAD_MIME_ALIASES: Record<string, string> = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/x-png': 'image/png',
+  'image/vnd.microsoft.icon': 'image/x-icon',
+  'image/ico': 'image/x-icon',
+  'application/ico': 'image/x-icon',
+  'audio/x-wav': 'audio/wav',
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+};
+
 const UPLOAD_MIME_ALLOWLIST: Record<
   string,
   { ext: string; mediaType: 'image' | 'video' | 'pdf' | 'audio' }
 > = {
   'image/jpeg': { ext: 'jpg', mediaType: 'image' },
-  'image/jpg': { ext: 'jpg', mediaType: 'image' },
   'image/png': { ext: 'png', mediaType: 'image' },
   'image/webp': { ext: 'webp', mediaType: 'image' },
   'image/gif': { ext: 'gif', mediaType: 'image' },
   'image/x-icon': { ext: 'ico', mediaType: 'image' },
-  'image/vnd.microsoft.icon': { ext: 'ico', mediaType: 'image' },
   'video/mp4': { ext: 'mp4', mediaType: 'video' },
   'video/webm': { ext: 'webm', mediaType: 'video' },
   'video/quicktime': { ext: 'mov', mediaType: 'video' },
   'audio/mpeg': { ext: 'mp3', mediaType: 'audio' },
-  'audio/mp3': { ext: 'mp3', mediaType: 'audio' },
   'audio/wav': { ext: 'wav', mediaType: 'audio' },
-  'audio/x-wav': { ext: 'wav', mediaType: 'audio' },
   'audio/ogg': { ext: 'ogg', mediaType: 'audio' },
   'audio/mp4': { ext: 'm4a', mediaType: 'audio' },
   'audio/aac': { ext: 'aac', mediaType: 'audio' },
@@ -201,6 +210,7 @@ const UPLOAD_MIME_ALLOWLIST: Record<
 const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
@@ -216,23 +226,72 @@ const EXT_TO_MIME: Record<string, string> = {
   pdf: 'application/pdf',
 };
 
+function normalizeUploadMime(raw: string): string {
+  const clean = raw.split(';')[0].trim().toLowerCase();
+  return UPLOAD_MIME_ALIASES[clean] || clean;
+}
+
+function detectMimeFromBuffer(buf: Buffer): string | null {
+  if (buf.length < 4) return null;
+  if (buf.subarray(0, 4).toString('ascii') === '%PDF') return 'application/pdf';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  if (buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00) {
+    return 'image/x-icon';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF') return 'audio/wav';
+  if (buf.subarray(0, 4).toString('ascii') === 'OggS') return 'audio/ogg';
+  if (buf.subarray(0, 3).toString('ascii') === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) {
+    return 'audio/mpeg';
+  }
+  if (buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    return 'video/mp4';
+  }
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return 'video/webm';
+  }
+  return null;
+}
+
+function isPotentiallyUnsafeScriptPayload(buf: Buffer): boolean {
+  const head = buf.subarray(0, 256).toString('utf8').trimStart().toLowerCase();
+  return (
+    head.startsWith('<svg') ||
+    head.startsWith('<!doctype html') ||
+    head.startsWith('<html') ||
+    head.startsWith('<script') ||
+    (head.startsWith('<?xml') && head.includes('<svg'))
+  );
+}
+
 function matchesUploadMagicBytes(buf: Buffer, mime: string): boolean {
   if (buf.length < 4) return false;
+  if (isPotentiallyUnsafeScriptPayload(buf)) return false;
   if (mime === 'application/pdf') {
     return buf.subarray(0, 4).toString('ascii') === '%PDF';
   }
   if (mime === 'image/png') {
     return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
   }
-  if (mime === 'image/jpeg' || mime === 'image/jpg') {
+  if (mime === 'image/jpeg') {
     return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
   }
   if (mime === 'image/gif') {
     const hdr = buf.subarray(0, 4).toString('ascii');
     return hdr === 'GIF8';
   }
-  if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon') {
-    return buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00;
+  if (mime === 'image/x-icon') {
+    const isIco = buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00;
+    const isPngInIco = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    return isIco || isPngInIco;
   }
   if (mime === 'image/webp') {
     return (
@@ -241,8 +300,7 @@ function matchesUploadMagicBytes(buf: Buffer, mime: string): boolean {
       buf.subarray(8, 12).toString('ascii') === 'WEBP'
     );
   }
-  // Video/Audio container checks
-  if (mime === 'audio/wav' || mime === 'audio/x-wav') {
+  if (mime === 'audio/wav') {
     return buf.subarray(0, 4).toString('ascii') === 'RIFF';
   }
   if (mime === 'audio/ogg') {
@@ -251,7 +309,7 @@ function matchesUploadMagicBytes(buf: Buffer, mime: string): boolean {
   return true;
 }
 
-// Serve uploaded newsroom media safely with HTTP Range support for mobile/Safari audio & video
+// Serve uploaded newsroom media safely with HTTP Range support & serverless mediaBlob fallback
 app.get('/uploads/:filename', (req: Request, res: Response) => {
   const rawName = String(req.params.filename || '');
   const baseName = path.basename(rawName);
@@ -260,39 +318,80 @@ app.get('/uploads/:filename', (req: Request, res: Response) => {
     return;
   }
   const resolved = path.resolve(UPLOAD_DIR, baseName);
-  if (!resolved.startsWith(UPLOAD_DIR + path.sep) || !fs.existsSync(resolved)) {
-    res.status(404).json({ error: 'Uploaded file not found.' });
-    return;
-  }
-  const stat = fs.statSync(resolved);
-  if (!stat.isFile()) {
-    res.status(404).json({ error: 'Uploaded resource is not a file.' });
-    return;
-  }
   const ext = path.extname(baseName).slice(1).toLowerCase();
-  const mime = EXT_TO_MIME[ext] || 'application/octet-stream';
+  const fallbackMime = EXT_TO_MIME[ext] || 'application/octet-stream';
 
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `inline; filename="${baseName}"`);
-  res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Cache-Control', 'public, max-age=604800');
-  res.setHeader('Content-Type', mime);
+  const sendBuffer = (buf: Buffer, contentType: string) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `inline; filename="${baseName}"`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.setHeader('Content-Type', contentType);
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+      const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+      const start = startStr ? Math.min(buf.length - 1, Math.max(0, Number(startStr))) : 0;
+      const end = endStr ? Math.min(buf.length - 1, Math.max(start, Number(endStr))) : buf.length - 1;
+      const chunkSize = end - start + 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+      res.setHeader('Content-Length', String(chunkSize));
+      res.end(buf.subarray(start, end + 1));
+      return;
+    }
+    res.setHeader('Content-Length', String(buf.length));
+    res.end(buf);
+  };
 
-  const rangeHeader = req.headers.range;
-  if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
-    const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
-    const start = startStr ? Math.min(stat.size - 1, Math.max(0, Number(startStr))) : 0;
-    const end = endStr ? Math.min(stat.size - 1, Math.max(start, Number(endStr))) : stat.size - 1;
-    const chunkSize = end - start + 1;
-    res.status(206);
-    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
-    res.setHeader('Content-Length', String(chunkSize));
-    fs.createReadStream(resolved, { start, end }).pipe(res);
-    return;
+  if (resolved.startsWith(UPLOAD_DIR + path.sep) && fs.existsSync(resolved)) {
+    const stat = fs.statSync(resolved);
+    if (stat.isFile()) {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `inline; filename="${baseName}"`);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.setHeader('Content-Type', fallbackMime);
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+        const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+        const start = startStr ? Math.min(stat.size - 1, Math.max(0, Number(startStr))) : 0;
+        const end = endStr ? Math.min(stat.size - 1, Math.max(start, Number(endStr))) : stat.size - 1;
+        const chunkSize = end - start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        res.setHeader('Content-Length', String(chunkSize));
+        fs.createReadStream(resolved, { start, end }).pipe(res);
+        return;
+      }
+
+      res.setHeader('Content-Length', String(stat.size));
+      fs.createReadStream(resolved).pipe(res);
+      return;
+    }
   }
 
-  res.setHeader('Content-Length', String(stat.size));
-  fs.createReadStream(resolved).pipe(res);
+  // Fallback for ephemeral serverless deployments (e.g., Vercel /tmp across lambdas)
+  const store = readCmsStore();
+  const blobEntry = store.mediaBlobs?.[baseName];
+  if (blobEntry && typeof blobEntry.b64 === 'string' && blobEntry.b64.length > 0) {
+    try {
+      const buf = Buffer.from(blobEntry.b64, 'base64');
+      try {
+        if (resolved.startsWith(UPLOAD_DIR + path.sep)) {
+          fs.writeFileSync(resolved, buf);
+        }
+      } catch {
+        // ignore ephemeral write failure
+      }
+      sendBuffer(buf, blobEntry.mime || fallbackMime);
+      return;
+    } catch {
+      // fall through to 404
+    }
+  }
+
+  res.status(404).json({ error: 'Uploaded file not found.' });
 });
 
 // Security headers (iframe-compatible: omit X-Frame-Options)
@@ -948,6 +1047,7 @@ interface ServerCmsStore {
   revisions: Record<string, Array<Record<string, unknown>>>;
   auditLogs: Array<Record<string, unknown>>;
   analytics: AnalyticsStore;
+  mediaBlobs?: Record<string, { mime: string; b64: string; updatedAt: string }>;
 }
 
 function sanitizeStaffAccount(acc: StaffAccountRecord) {
@@ -1302,36 +1402,58 @@ function sanitizeMonetizationSettings(rawMon: unknown, fallbackMon: unknown): Re
   };
 }
 
+function sanitizeCssHexColor(raw: unknown, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return /^#[0-9a-fA-F]{3,8}$/.test(trimmed) ? trimmed : fallback;
+}
+
 function sanitizeSiteSettingsInput(
   raw: Record<string, unknown>,
   fallback: Record<string, unknown> | null
 ): Record<string, unknown> {
-  const existingSeo = ((fallback?.seoSettings as Record<string, unknown>) || {});
-  const incomingSeo = raw.seoSettings && typeof raw.seoSettings === 'object' ? (raw.seoSettings as Record<string, unknown>) : existingSeo;
+  const base = fallback && typeof fallback === 'object' ? fallback : {};
+  const mergedInput: Record<string, unknown> = { ...base, ...raw };
+  const existingSeo = (base.seoSettings as Record<string, unknown>) || {};
+  const incomingSeo =
+    mergedInput.seoSettings && typeof mergedInput.seoSettings === 'object'
+      ? (mergedInput.seoSettings as Record<string, unknown>)
+      : existingSeo;
   const resolvedDomain =
-    typeof raw.primaryDomain === 'string'
-      ? normalizeDomainOrigin(raw.primaryDomain)
-      : normalizeDomainOrigin(incomingSeo.canonicalBaseUrl ?? fallback?.primaryDomain ?? '');
-  const rawHook = typeof raw.webhookUrl === 'string' ? raw.webhookUrl.trim() : '';
+    typeof mergedInput.primaryDomain === 'string'
+      ? normalizeDomainOrigin(mergedInput.primaryDomain)
+      : normalizeDomainOrigin(incomingSeo.canonicalBaseUrl ?? base.primaryDomain ?? '');
+  const rawHook = typeof mergedInput.webhookUrl === 'string' ? mergedInput.webhookUrl.trim() : '';
   const safeHook = rawHook && isSafeWebhookUrl(rawHook) ? rawHook : '';
   const safeCors =
-    typeof raw.publicApiCorsOrigins === 'string'
-      ? raw.publicApiCorsOrigins
+    typeof mergedInput.publicApiCorsOrigins === 'string'
+      ? mergedInput.publicApiCorsOrigins
           .split(',')
           .map((s) => normalizeDomainOrigin(s))
           .filter(Boolean)
           .join(', ')
-      : String(fallback?.publicApiCorsOrigins || '');
+      : String(base.publicApiCorsOrigins || '');
   return {
-    ...raw,
-    siteIconUrl: sanitizeClientMediaUrl(raw.siteIconUrl ?? ''),
-    faviconUrl: sanitizeClientMediaUrl(raw.faviconUrl ?? ''),
-    headerCtaUrl: sanitizeCmsActionUrl(raw.headerCtaUrl ?? 'section:audio_news') || 'section:audio_news',
+    ...mergedInput,
+    siteName: sanitizePlainText(mergedInput.siteName || 'iconpostbd', 80) || 'iconpostbd',
+    brandMarkText: sanitizePlainText(mergedInput.brandMarkText || 'i', 4) || 'i',
+    tagline: sanitizePlainText(mergedInput.tagline ?? '', 180),
+    footerBio: sanitizePlainText(mergedInput.footerBio ?? '', 400),
+    footerCopyright: sanitizePlainText(mergedInput.footerCopyright ?? '', 180),
+    headerCtaLabel: sanitizePlainText(mergedInput.headerCtaLabel ?? 'Listen Live', 48),
+    primaryColor: sanitizeCssHexColor(mergedInput.primaryColor, String(base.primaryColor || '#E1262D')) || '#E1262D',
+    secondaryColor: sanitizeCssHexColor(mergedInput.secondaryColor, String(base.secondaryColor || '#0D47FF')) || '#0D47FF',
+    headerBgColor: sanitizeCssHexColor(mergedInput.headerBgColor, ''),
+    footerBgColor: sanitizeCssHexColor(mergedInput.footerBgColor, String(base.footerBgColor || '#0B0F17')) || '#0B0F17',
+    siteIconUrl: sanitizeClientMediaUrl(mergedInput.siteIconUrl ?? ''),
+    faviconUrl: sanitizeClientMediaUrl(mergedInput.faviconUrl ?? ''),
+    headerCtaUrl: sanitizeCmsActionUrl(mergedInput.headerCtaUrl ?? 'section:audio_news') || 'section:audio_news',
     primaryDomain: resolvedDomain,
     webhookUrl: safeHook,
     publicApiCorsOrigins: safeCors,
-    seoSettings: sanitizeSeoSettingsInput(raw.seoSettings, fallback?.seoSettings, resolvedDomain),
-    monetizationSettings: sanitizeMonetizationSettings(raw.monetizationSettings, fallback?.monetizationSettings),
+    seoSettings: sanitizeSeoSettingsInput(mergedInput.seoSettings, base.seoSettings, resolvedDomain),
+    monetizationSettings: sanitizeMonetizationSettings(mergedInput.monetizationSettings, base.monetizationSettings),
   };
 }
 
@@ -1742,6 +1864,7 @@ function readCmsStore(): ServerCmsStore {
       revisions: parsed.revisions && typeof parsed.revisions === 'object' ? parsed.revisions : {},
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       analytics,
+      mediaBlobs: parsed.mediaBlobs && typeof parsed.mediaBlobs === 'object' ? parsed.mediaBlobs : {},
     };
   } catch {
     return empty;
@@ -5740,27 +5863,51 @@ app.post(
       return;
     }
 
-    const rawMime = String(req.headers['x-upload-mime'] || req.headers['content-type'] || '')
-      .split(';')[0]
-      .trim()
-      .toLowerCase();
-    const spec = UPLOAD_MIME_ALLOWLIST[rawMime];
-    if (!spec) {
-      res.status(400).json({
-        error:
-          'Unsupported file type. Allowed formats: JPG, PNG, WebP, GIF, MP4, WebM, MOV, MP3, WAV, OGG, M4A, or PDF.',
-      });
-      return;
-    }
-    if (!matchesUploadMagicBytes(bodyBuf, rawMime)) {
-      res.status(400).json({ error: 'File signature does not match declared MIME type.' });
-      return;
-    }
-
-    const rawOriginalName = String(req.headers['x-upload-filename'] || `upload.${spec.ext}`)
+    const rawOriginalName = String(req.headers['x-upload-filename'] || 'upload.bin')
       .replace(/[^\w.\-\s]/g, '')
       .trim()
       .slice(0, 96);
+    const filenameExt = path.extname(rawOriginalName).slice(1).toLowerCase();
+    const headerMime = normalizeUploadMime(
+      String(req.headers['x-upload-mime'] || req.headers['content-type'] || '')
+    );
+    const sniffedMime = detectMimeFromBuffer(bodyBuf);
+    const extMime = EXT_TO_MIME[filenameExt] || '';
+
+    let resolvedMime = headerMime;
+    if (!resolvedMime || resolvedMime === 'application/octet-stream' || !UPLOAD_MIME_ALLOWLIST[resolvedMime]) {
+      if (extMime && UPLOAD_MIME_ALLOWLIST[extMime]) {
+        resolvedMime = extMime;
+      } else if (sniffedMime && UPLOAD_MIME_ALLOWLIST[sniffedMime]) {
+        resolvedMime = sniffedMime;
+      }
+    }
+
+    let spec = UPLOAD_MIME_ALLOWLIST[resolvedMime];
+    if (!spec && sniffedMime && UPLOAD_MIME_ALLOWLIST[sniffedMime]) {
+      resolvedMime = sniffedMime;
+      spec = UPLOAD_MIME_ALLOWLIST[resolvedMime];
+    }
+
+    if (!spec) {
+      res.status(400).json({
+        error:
+          'Unsupported file type. Allowed formats: JPG, PNG, WebP, GIF, ICO, MP4, WebM, MOV, MP3, WAV, OGG, M4A, or PDF.',
+      });
+      return;
+    }
+
+    // If declared MIME didn't match bytes (e.g., PNG saved as .jpg), prefer safe sniffed raster/media MIME
+    if (!matchesUploadMagicBytes(bodyBuf, resolvedMime)) {
+      if (sniffedMime && UPLOAD_MIME_ALLOWLIST[sniffedMime] && matchesUploadMagicBytes(bodyBuf, sniffedMime)) {
+        resolvedMime = sniffedMime;
+        spec = UPLOAD_MIME_ALLOWLIST[resolvedMime];
+      } else {
+        res.status(400).json({ error: 'File signature does not match an allowed image, audio, video, or PDF format.' });
+        return;
+      }
+    }
+
     const titleHeader = String(req.headers['x-upload-title'] || '')
       .replace(/[\u0000-\u001F\u007F]/g, '')
       .trim()
@@ -5783,6 +5930,20 @@ app.post(
 
     const store = readCmsStore();
     const nowIso = new Date().toISOString();
+    // Persist compact media assets (<= 750 KB: logos, favicons, avatars, compressed photos) in store.mediaBlobs for serverless persistence
+    if (bodyBuf.length <= 750 * 1024) {
+      const blobs = store.mediaBlobs && typeof store.mediaBlobs === 'object' ? { ...store.mediaBlobs } : {};
+      blobs[storedFilename] = {
+        mime: resolvedMime,
+        b64: bodyBuf.toString('base64'),
+        updatedAt: nowIso,
+      };
+      const entries = Object.entries(blobs).sort((a, b) =>
+        String(b[1]?.updatedAt || '').localeCompare(String(a[1]?.updatedAt || ''))
+      );
+      store.mediaBlobs = Object.fromEntries(entries.slice(0, 40));
+    }
+
     const fallbackTitle =
       rawOriginalName.replace(/\.[^.]+$/, '') || `${spec.mediaType.toUpperCase()} Upload`;
     const asset = {
@@ -5790,7 +5951,7 @@ app.post(
       url: `/uploads/${storedFilename}`,
       mediaType: spec.mediaType,
       fileName: rawOriginalName || storedFilename,
-      mimeType: rawMime,
+      mimeType: resolvedMime,
       fileSizeBytes: bodyBuf.length,
       title: titleHeader || fallbackTitle,
       altText: altHeader || titleHeader || fallbackTitle,
@@ -5808,7 +5969,7 @@ app.post(
       action: 'UPLOAD_MEDIA',
       targetType: 'media',
       targetId: asset.id,
-      details: `${actor.displayName} uploaded ${spec.mediaType.toUpperCase()} (${Math.round(bodyBuf.length / 1024)} KB): ${asset.title}`,
+      details: `${actor.displayName} uploaded ${spec.mediaType.toUpperCase()} (${Math.max(1, Math.round(bodyBuf.length / 1024))} KB): ${asset.title}`,
       createdAt: nowIso,
     });
     store.auditLogs = store.auditLogs.slice(0, 150);
@@ -6243,6 +6404,13 @@ app.post('/api/cms/mutate', async (req, res) => {
     if (!perms.canManageMedia) {
       res.status(403).json({ error: `Role "${actor.role}" is not permitted to delete media assets.` });
       return;
+    }
+    const targetAsset = store.mediaAssets.find((m) => m.id === payload.id);
+    if (targetAsset && typeof targetAsset.url === 'string' && targetAsset.url.startsWith('/uploads/')) {
+      const base = path.basename(targetAsset.url);
+      if (store.mediaBlobs && base in store.mediaBlobs) {
+        delete store.mediaBlobs[base];
+      }
     }
     store.mediaAssets = store.mediaAssets.filter((m) => m.id !== payload.id);
   } else if (action === 'save_campaign' && payload && typeof payload === 'object') {

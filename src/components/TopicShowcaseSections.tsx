@@ -306,7 +306,6 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
         className="max-w-7xl mx-auto px-4 sm:px-6"
       >
         <div
-          id="section-famous-topics"
           className="bg-[#FAF8F4] dark:bg-[#0E131E] text-neutral-900 dark:text-white border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden"
         >
           {/* Classic Broadsheet Double Masthead Rule */}

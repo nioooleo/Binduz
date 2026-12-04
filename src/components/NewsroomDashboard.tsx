@@ -509,6 +509,9 @@ export function NewsroomDashboard() {
   // --- Site Appearance & Menus State ---
   const [localSettings, setLocalSettings] = useState(siteSettings);
   const [uploadingBrandAsset, setUploadingBrandAsset] = useState<'siteIcon' | 'favicon' | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [appearanceBanner, setAppearanceBanner] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [savingArticle, setSavingArticle] = useState(false);
   const [localNav, setLocalNav] = useState<NavigationItem[]>(navigationItems);
 
   const handleBrandAssetUpload = async (
@@ -519,16 +522,35 @@ export function NewsroomDashboard() {
     e.target.value = '';
     if (!file) return;
     setUploadingBrandAsset(target);
-    const asset = await uploadMediaFile(file, {
-      title: target === 'siteIcon' ? 'Site Brand Icon' : 'Site Browser Favicon',
-      altText: `${localSettings.siteName || 'Publication'} ${target === 'siteIcon' ? 'Brand Icon' : 'Favicon'}`,
-      aspectRatio: '1:1',
-    });
-    setUploadingBrandAsset(null);
-    if (!asset) return;
-    const patch = target === 'siteIcon' ? { siteIconUrl: asset.url } : { faviconUrl: asset.url };
-    setLocalSettings((prev) => ({ ...prev, ...patch }));
-    await saveSiteSettings(patch);
+    setAppearanceBanner(null);
+    try {
+      const asset = await uploadMediaFile(file, {
+        title: target === 'siteIcon' ? 'Site Brand Icon' : 'Site Browser Favicon',
+        altText: `${localSettings.siteName || 'Publication'} ${target === 'siteIcon' ? 'Brand Icon' : 'Favicon'}`,
+        aspectRatio: '1:1',
+      });
+      if (!asset) {
+        setAppearanceBanner({
+          ok: false,
+          msg: `Could not upload ${target === 'siteIcon' ? 'brand logo' : 'favicon'}. Check file format and try again.`,
+        });
+        return;
+      }
+      const patch = target === 'siteIcon' ? { siteIconUrl: asset.url } : { faviconUrl: asset.url };
+      const nextSettings = { ...localSettings, ...patch };
+      setLocalSettings(nextSettings);
+      const res = await saveSiteSettings(nextSettings);
+      if (res?.ok === false) {
+        setAppearanceBanner({ ok: false, msg: res.error || 'Failed to save uploaded brand asset.' });
+      } else {
+        setAppearanceBanner({
+          ok: true,
+          msg: `${target === 'siteIcon' ? 'Brand logo' : 'Browser favicon'} uploaded and applied live.`,
+        });
+      }
+    } finally {
+      setUploadingBrandAsset(null);
+    }
   };
   const [newNavLabel, setNewNavLabel] = useState('');
   const [newNavLocation, setNewNavLocation] = useState<'header' | 'footer'>('header');
@@ -634,7 +656,7 @@ export function NewsroomDashboard() {
 
   // 15s Debounced Article Autosave
   useEffect(() => {
-    if (!editingArticle || isNewArticle || !editingArticle.id || !editingArticle.title) return;
+    if (!editingArticle || isNewArticle || !editingArticle.id || !editingArticle.title || savingArticle) return;
     const timer = setTimeout(async () => {
       const saved = await saveArticle(editingArticle, false, 'Background autosave');
       if (saved) {
@@ -644,7 +666,7 @@ export function NewsroomDashboard() {
       }
     }, 15000);
     return () => clearTimeout(timer);
-  }, [editingArticle, isNewArticle, saveArticle]);
+  }, [editingArticle, isNewArticle, savingArticle, saveArticle]);
 
   // Derived Analytics
   const workflowCounts = useMemo(() => {
@@ -981,11 +1003,16 @@ export function NewsroomDashboard() {
 
   const handleSaveComposer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingArticle) return;
-    const saved = await saveArticle(editingArticle, isNewArticle, 'Manual CMS save');
-    if (saved) {
-      setEditingArticle(null);
-      setIsNewArticle(false);
+    if (!editingArticle || savingArticle) return;
+    setSavingArticle(true);
+    try {
+      const saved = await saveArticle(editingArticle, isNewArticle, 'Manual CMS save');
+      if (saved) {
+        setEditingArticle(null);
+        setIsNewArticle(false);
+      }
+    } finally {
+      setSavingArticle(false);
     }
   };
 
@@ -2589,7 +2616,7 @@ export function NewsroomDashboard() {
                               <span>{composerUploading === 'image' ? 'Uploading...' : 'Upload Image'}</span>
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/*,.ico,.jfif,.svg"
                                 onChange={(e) => void handleComposerMediaUpload(e, 'image')}
                                 className="hidden"
                               />
@@ -3023,7 +3050,7 @@ export function NewsroomDashboard() {
                               <span>{composerUploading === 'ogImage' ? 'Uploading...' : 'Upload'}</span>
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/*,.ico,.jfif,.svg"
                                 onChange={(e) => void handleComposerMediaUpload(e, 'ogImage')}
                                 className="hidden"
                               />
@@ -3154,10 +3181,11 @@ export function NewsroomDashboard() {
                   <div className="flex justify-end gap-3 pt-2">
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[40px] bg-[#E1262D] hover:bg-[#c51e24] text-white font-bold rounded cursor-pointer"
+                      disabled={savingArticle || composerUploading !== null}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[40px] bg-[#E1262D] hover:bg-[#c51e24] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold rounded cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>Save Dispatch</span>
+                      <span>{savingArticle ? 'Saving Dispatch...' : 'Save Dispatch'}</span>
                     </button>
                   </div>
                 </form>
@@ -4489,9 +4517,27 @@ export function NewsroomDashboard() {
             (permissions.canCustomizeSite || permissions.canConfigureSettings) && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
-                    void saveSiteSettings(localSettings);
+                    if (savingSettings) return;
+                    setSavingSettings(true);
+                    setAppearanceBanner(null);
+                    try {
+                      const res = await saveSiteSettings(localSettings);
+                      if (res?.ok === false) {
+                        setAppearanceBanner({
+                          ok: false,
+                          msg: res.error || 'Could not save site appearance settings.',
+                        });
+                      } else {
+                        setAppearanceBanner({
+                          ok: true,
+                          msg: 'Live site name, tagline, icon, favicon, colors & bio saved.',
+                        });
+                      }
+                    } finally {
+                      setSavingSettings(false);
+                    }
                   }}
                   className="lg:col-span-6 bg-white dark:bg-[#111622] border border-[#ECEFF5] dark:border-neutral-800 rounded-2xl shadow-[0_6px_24px_rgba(15,23,42,0.03)] p-6 space-y-4"
                 >
@@ -4620,7 +4666,7 @@ export function NewsroomDashboard() {
                             </span>
                             <input
                               type="file"
-                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon,image/vnd.microsoft.icon,image/svg+xml,.jfif,.ico,.svg"
                               className="hidden"
                               onChange={(e) => void handleBrandAssetUpload(e, 'siteIcon')}
                             />
@@ -4630,8 +4676,9 @@ export function NewsroomDashboard() {
                               type="button"
                               onClick={() => {
                                 const defaultLogo = '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
-                                setLocalSettings({ ...localSettings, siteIconUrl: defaultLogo });
-                                void saveSiteSettings({ siteIconUrl: defaultLogo });
+                                const next = { ...localSettings, siteIconUrl: defaultLogo };
+                                setLocalSettings(next);
+                                void saveSiteSettings(next);
                               }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
@@ -4675,7 +4722,7 @@ export function NewsroomDashboard() {
                             </span>
                             <input
                               type="file"
-                              accept="image/png,image/jpeg,image/x-icon,image/vnd.microsoft.icon,image/webp,image/gif"
+                              accept="image/png,image/jpeg,image/x-icon,image/vnd.microsoft.icon,image/webp,image/gif,image/svg+xml,.jfif,.ico,.svg"
                               className="hidden"
                               onChange={(e) => void handleBrandAssetUpload(e, 'favicon')}
                             />
@@ -4685,8 +4732,9 @@ export function NewsroomDashboard() {
                               type="button"
                               onClick={() => {
                                 const defaultFavicon = '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
-                                setLocalSettings({ ...localSettings, faviconUrl: defaultFavicon });
-                                void saveSiteSettings({ faviconUrl: defaultFavicon });
+                                const next = { ...localSettings, faviconUrl: defaultFavicon };
+                                setLocalSettings(next);
+                                void saveSiteSettings(next);
                               }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
@@ -4994,11 +5042,24 @@ export function NewsroomDashboard() {
                     </div>
                   </div>
 
+                  {appearanceBanner && (
+                    <div
+                      className={`p-3 rounded-lg border text-xs font-medium ${
+                        appearanceBanner.ok
+                          ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+                          : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+                      }`}
+                    >
+                      {appearanceBanner.msg}
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    className="w-full min-h-[42px] py-2.5 bg-[#E1262D] hover:bg-[#c51e24] text-white font-bold rounded cursor-pointer"
+                    disabled={savingSettings || uploadingBrandAsset !== null}
+                    className="w-full min-h-[42px] py-2.5 bg-[#E1262D] hover:bg-[#c51e24] disabled:opacity-60 text-white font-bold rounded cursor-pointer"
                   >
-                    Save Live Site Appearance &amp; Theme
+                    {savingSettings ? 'Saving Appearance & Theme...' : 'Save Live Site Appearance & Theme'}
                   </button>
                 </form>
 
@@ -5156,7 +5217,7 @@ export function NewsroomDashboard() {
                   </span>
                   <input
                     type="file"
-                    accept="image/*,video/*,application/pdf,audio/*"
+                    accept="image/*,video/*,application/pdf,audio/*,.ico,.jfif,.svg"
                     onChange={(e) => void handleFileUpload(e)}
                     className="hidden"
                   />
