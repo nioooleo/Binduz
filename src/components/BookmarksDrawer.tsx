@@ -76,7 +76,7 @@ export function BookmarksDrawer() {
                 category: bm.category as CategoryName,
                 imageUrl: bm.imageUrl || FALLBACK_BOOKMARK_IMG,
                 authorId: 'wire-desk',
-                authorName: bm.sourceName || 'Binduz Wire Desk',
+                authorName: bm.sourceName || 'iconpostbd Wire Desk',
                 sourceName: bm.sourceName,
                 sourceUrl: bm.sourceUrl,
                 publishedAt: typeof bm.savedAt === 'string' ? bm.savedAt : new Date().toISOString(),

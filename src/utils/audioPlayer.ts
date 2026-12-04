@@ -17,7 +17,7 @@ export interface SpeechController {
   getTotalChunks: () => number;
 }
 
-const AUDIO_CLAIM_EVENT = 'binduz-audio-claim';
+const AUDIO_CLAIM_EVENT = 'iconpostbd-audio-claim';
 
 let activeSpeechStop: (() => void) | null = null;
 // Retain utterance reference globally so Chromium/Safari never GC active handlers mid-utterance
@@ -137,8 +137,8 @@ export function setMediaSessionMetadata(opts: {
     if (typeof MediaMetadata !== 'undefined') {
       ms.metadata = new MediaMetadata({
         title: opts.title,
-        artist: opts.artist || 'Binduz Audio News Desk',
-        album: opts.album || 'Binduz Broadsheet Edition',
+        artist: opts.artist || 'iconpostbd Audio News Desk',
+        album: opts.album || 'iconpostbd Broadsheet Edition',
         artwork: opts.artworkUrl
           ? [{ src: opts.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
           : [],

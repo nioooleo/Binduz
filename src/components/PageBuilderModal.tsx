@@ -209,7 +209,7 @@ const BLOCK_CATALOG: Array<{
       type: 'testimonial_quote',
       body: '“Reliable data and disciplined local reporting give readers clarity when markets move rapidly.”',
       heading: 'Editorial Board',
-      subheading: 'Binduz National Desk',
+      subheading: 'iconpostbd National Desk',
       align: 'center',
       paddingY: 'normal',
       maxWidth: 'standard',
@@ -282,10 +282,10 @@ const BLOCK_CATALOG: Array<{
     defaultData: {
       type: 'cta_promotion',
       subheading: 'Partner With Us',
-      heading: 'Subscribe to Binduz Morning Dispatch',
+      heading: 'Subscribe to iconpostbd Morning Dispatch',
       body: 'Get verified Bangladesh & international coverage every morning.',
       buttonText: 'Subscribe Now',
-      buttonUrl: 'https://binduz.news',
+      buttonUrl: 'https://iconpostbd.news',
       backgroundColor: '#E1262D',
       textColor: '#FFFFFF',
       maxWidth: 'full',
@@ -390,7 +390,7 @@ const BLOCK_CATALOG: Array<{
       heading: 'Public Data & Verification Briefing',
       body: 'Review methodology, primary citations, or embedded public dashboards.',
       buttonText: 'Open Source',
-      buttonUrl: 'https://binduz.news',
+      buttonUrl: 'https://iconpostbd.news',
       embedUrl: '',
       paddingY: 'normal',
       maxWidth: 'full',
@@ -1915,7 +1915,7 @@ export function PageBuilderModal({ initialPage, onClose, onSaved }: PageBuilderM
                       type="text"
                       value={slug}
                       onChange={(e) => setSlug(e.target.value)}
-                      placeholder="about-binduz"
+                      placeholder="about-iconpostbd"
                       className="w-full px-3 py-2 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent font-mono"
                     />
                   </div>
@@ -1963,13 +1963,13 @@ export function PageBuilderModal({ initialPage, onClose, onSaved }: PageBuilderM
                     </div>
                     <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 space-y-1">
                       <div className="text-[11px] text-neutral-500 font-mono truncate">
-                        https://binduz.news/{activeSlugPreview}
+                        https://iconpostbd.news/{activeSlugPreview}
                       </div>
                       <div className="text-sm font-semibold text-blue-700 dark:text-blue-400 truncate">
                         {seoTitle.trim() || title}
                       </div>
                       <div className="text-[11px] text-neutral-600 dark:text-neutral-400 line-clamp-2">
-                        {seoDescription.trim() || description || 'Custom editorial coverage page on Binduz.'}
+                        {seoDescription.trim() || description || 'Custom editorial coverage page on iconpostbd.'}
                       </div>
                     </div>
                     <div>
@@ -2020,7 +2020,7 @@ export function PageBuilderModal({ initialPage, onClose, onSaved }: PageBuilderM
                         type="url"
                         value={canonicalUrl}
                         onChange={(e) => setCanonicalUrl(e.target.value)}
-                        placeholder={`https://binduz.news/${activeSlugPreview}`}
+                        placeholder={`https://iconpostbd.news/${activeSlugPreview}`}
                         className="w-full px-3 py-2 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent font-mono"
                       />
                     </div>

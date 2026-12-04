@@ -15,7 +15,7 @@ export function PWAInstallButton() {
         type="button"
         onClick={() => void install()}
         className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-neutral-700 dark:text-neutral-200 border border-neutral-300 dark:border-neutral-700 rounded hover:border-[#E1262D] hover:text-[#E1262D] transition-colors cursor-pointer"
-        title="Install Binduz App"
+        title="Install iconpostbd App"
       >
         <Download className="w-3.5 h-3.5" />
         <span>Install App</span>

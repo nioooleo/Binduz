@@ -803,6 +803,12 @@ export interface SeoCrawlerSettings {
   defaultSchemaType?: SchemaNewsType;
   llmsTxtCustomDirective?: string;
   socialDefaultOgImage?: string;
+  defaultKeywords?: string;
+  googleSiteVerification?: string;
+  bingSiteVerification?: string;
+  organizationSameAs?: string[];
+  enableGoogleDiscoverMeta?: boolean;
+  enableLlmsFullCorpus?: boolean;
   allowGoogleNews?: boolean;
   allowGoogleExtended?: boolean;
   allowOaiSearchBot?: boolean;
@@ -813,6 +819,54 @@ export interface SeoCrawlerSettings {
   allowGrok?: boolean;
   allowApplebotExtended?: boolean;
   rankingWeights?: RankingWeights;
+}
+
+export interface AdsenseConfig {
+  enabled: boolean;
+  publisherId: string;
+  autoAdsEnabled?: boolean;
+  leaderboardSlotId?: string;
+  inFeedSlotId?: string;
+  inArticleSlotId?: string;
+  sidebarSlotId?: string;
+}
+
+export type AffiliatePlatformName =
+  | 'Amazon Associates'
+  | 'Daraz Affiliate'
+  | 'Impact'
+  | 'PartnerStack'
+  | 'Direct Partner'
+  | 'Reader Support';
+
+export interface AffiliateOfferItem {
+  id: string;
+  title: string;
+  platform: AffiliatePlatformName;
+  badge?: string;
+  description: string;
+  ctaLabel: string;
+  targetUrl: string;
+  couponCode?: string;
+  active: boolean;
+}
+
+export interface MonetizationSettings {
+  enableMonetization: boolean;
+  showSponsorLabels: boolean;
+  adsense: AdsenseConfig;
+  ezoicSiteId?: string;
+  adsterraDirectLink?: string;
+  mgidSiteId?: string;
+  taboolaPublisherId?: string;
+  amazonAffiliateTag?: string;
+  readerSupportEnabled?: boolean;
+  readerSupportHeadline?: string;
+  readerSupportDescription?: string;
+  readerSupportCtaLabel?: string;
+  readerSupportUrl?: string;
+  adsTxtLines?: string;
+  affiliateOffers?: AffiliateOfferItem[];
 }
 
 export interface SiteSettings {
@@ -851,6 +905,7 @@ export interface SiteSettings {
   webhookUrl?: string;
   automationSettings?: AutomationSettings;
   seoSettings?: SeoCrawlerSettings;
+  monetizationSettings?: MonetizationSettings;
   updatedBy: string;
   updatedAt?: unknown;
 }

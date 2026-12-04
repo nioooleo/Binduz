@@ -529,7 +529,7 @@ export function AdminProfilePanel() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-profile-${(accountProfile?.username || 'account').replace(/[^a-z0-9_-]/gi, '-')}.json`;
+    a.download = `iconpostbd-profile-${(accountProfile?.username || 'account').replace(/[^a-z0-9_-]/gi, '-')}.json`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('Exported', 'Downloaded profile & security audit snapshot.');
@@ -600,7 +600,7 @@ export function AdminProfilePanel() {
               </span>
               <span className="inline-flex items-center gap-1">
                 <Mail className="w-3.5 h-3.5" />
-                <span>{email || accountProfile?.email || 'admin@binduz.news'}</span>
+                <span>{email || accountProfile?.email || 'admin@iconpostbd.news'}</span>
               </span>
               {(title || department) && (
                 <span className="inline-flex items-center gap-1">
@@ -753,7 +753,7 @@ export function AdminProfilePanel() {
                   value={email}
                   disabled={accountProfile?.accountType === 'staff'}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@binduz.news"
+                  placeholder="admin@iconpostbd.news"
                   className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E8ECF4] dark:border-neutral-700 bg-[#FAFBFD] dark:bg-neutral-900 text-slate-900 dark:text-white focus:outline-none focus:border-[#7C3AED] disabled:opacity-60"
                 />
                 {accountProfile?.accountType === 'staff' && (
@@ -913,7 +913,7 @@ export function AdminProfilePanel() {
                   maxLength={120}
                   value={socialX}
                   onChange={(e) => setSocialX(e.target.value)}
-                  placeholder="@binduznews"
+                  placeholder="@iconpostbdnews"
                   className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#E8ECF4] dark:border-neutral-700 bg-[#FAFBFD] dark:bg-neutral-900 text-slate-900 dark:text-white"
                 />
               </div>
@@ -939,7 +939,7 @@ export function AdminProfilePanel() {
                   type="url"
                   value={socialWebsite}
                   onChange={(e) => setSocialWebsite(e.target.value)}
-                  placeholder="https://binduz.news/author/..."
+                  placeholder="https://iconpostbd.news/author/..."
                   className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#E8ECF4] dark:border-neutral-700 bg-[#FAFBFD] dark:bg-neutral-900 text-slate-900 dark:text-white"
                 />
               </div>

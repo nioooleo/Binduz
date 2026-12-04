@@ -19,7 +19,6 @@ import {
   TrendingDown,
   TrendingUp,
   Wheat,
-  X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
@@ -83,149 +82,27 @@ interface MarketCategoryMeta {
   id: MarketAssetCategory;
   shortLabel: string;
   Icon: React.ComponentType<{ className?: string }>;
-  iconBgClass: string;
-  iconTextClass: string;
-  accentBarClass: string;
+  iconColorClass: string;
   newsCategory?: CategoryName;
   newsSearch?: string;
 }
 
 const MARKET_CATEGORIES: MarketCategoryMeta[] = [
-  {
-    id: 'Stock',
-    shortLabel: 'Stock',
-    Icon: BarChart3,
-    iconBgClass: 'bg-blue-500/10 dark:bg-blue-400/15',
-    iconTextClass: 'text-blue-600 dark:text-blue-400',
-    accentBarClass: 'bg-blue-600 dark:bg-blue-400',
-    newsCategory: 'Share Bazar',
-  },
-  {
-    id: 'Forex',
-    shortLabel: 'Forex',
-    Icon: ArrowLeftRight,
-    iconBgClass: 'bg-emerald-500/10 dark:bg-emerald-400/15',
-    iconTextClass: 'text-emerald-600 dark:text-emerald-400',
-    accentBarClass: 'bg-emerald-600 dark:bg-emerald-400',
-    newsCategory: 'Economy',
-  },
-  {
-    id: 'Cryptocurrency',
-    shortLabel: 'Cryptocurrency',
-    Icon: Coins,
-    iconBgClass: 'bg-indigo-500/10 dark:bg-indigo-400/15',
-    iconTextClass: 'text-indigo-600 dark:text-indigo-400',
-    accentBarClass: 'bg-indigo-600 dark:bg-indigo-400',
-    newsCategory: 'Coin',
-  },
-  {
-    id: 'Gold',
-    shortLabel: 'Gold',
-    Icon: Crown,
-    iconBgClass: 'bg-amber-500/12 dark:bg-amber-400/15',
-    iconTextClass: 'text-amber-600 dark:text-amber-400',
-    accentBarClass: 'bg-amber-500 dark:bg-amber-400',
-    newsCategory: 'Gold',
-  },
-  {
-    id: 'Silver',
-    shortLabel: 'Silver',
-    Icon: Gem,
-    iconBgClass: 'bg-slate-500/10 dark:bg-slate-400/15',
-    iconTextClass: 'text-slate-600 dark:text-slate-300',
-    accentBarClass: 'bg-slate-500 dark:bg-slate-400',
-    newsCategory: 'Gold',
-  },
-  {
-    id: 'Crude Oil',
-    shortLabel: 'Crude Oil',
-    Icon: Droplet,
-    iconBgClass: 'bg-neutral-900/10 dark:bg-neutral-300/15',
-    iconTextClass: 'text-neutral-800 dark:text-neutral-200',
-    accentBarClass: 'bg-neutral-700 dark:bg-neutral-300',
-    newsCategory: 'Economy',
-  },
-  {
-    id: 'Natural Gas',
-    shortLabel: 'Natural Gas',
-    Icon: Flame,
-    iconBgClass: 'bg-orange-500/10 dark:bg-orange-400/15',
-    iconTextClass: 'text-orange-600 dark:text-orange-400',
-    accentBarClass: 'bg-orange-500 dark:bg-orange-400',
-    newsCategory: 'Economy',
-  },
-  {
-    id: 'Copper',
-    shortLabel: 'Copper',
-    Icon: Layers,
-    iconBgClass: 'bg-rose-500/10 dark:bg-rose-400/15',
-    iconTextClass: 'text-rose-700 dark:text-rose-400',
-    accentBarClass: 'bg-rose-600 dark:bg-rose-400',
-    newsCategory: 'Business',
-  },
-  {
-    id: 'Agricultural Commodities',
-    shortLabel: 'Agricultural Commodities',
-    Icon: Wheat,
-    iconBgClass: 'bg-lime-600/10 dark:bg-lime-400/15',
-    iconTextClass: 'text-lime-700 dark:text-lime-400',
-    accentBarClass: 'bg-lime-600 dark:bg-lime-400',
-    newsCategory: 'Food',
-  },
-  {
-    id: 'Bonds',
-    shortLabel: 'Bonds',
-    Icon: Landmark,
-    iconBgClass: 'bg-sky-500/10 dark:bg-sky-400/15',
-    iconTextClass: 'text-sky-700 dark:text-sky-400',
-    accentBarClass: 'bg-sky-600 dark:bg-sky-400',
-    newsCategory: 'Economy',
-  },
-  {
-    id: 'ETFs',
-    shortLabel: 'ETFs',
-    Icon: PieChart,
-    iconBgClass: 'bg-violet-500/10 dark:bg-violet-400/15',
-    iconTextClass: 'text-violet-600 dark:text-violet-400',
-    accentBarClass: 'bg-violet-600 dark:bg-violet-400',
-    newsCategory: 'Share Bazar',
-  },
-  {
-    id: 'Futures',
-    shortLabel: 'Futures',
-    Icon: CalendarClock,
-    iconBgClass: 'bg-cyan-500/10 dark:bg-cyan-400/15',
-    iconTextClass: 'text-cyan-700 dark:text-cyan-400',
-    accentBarClass: 'bg-cyan-600 dark:bg-cyan-400',
-    newsCategory: 'Share Bazar',
-  },
-  {
-    id: 'Options',
-    shortLabel: 'Options',
-    Icon: SlidersHorizontal,
-    iconBgClass: 'bg-fuchsia-500/10 dark:bg-fuchsia-400/15',
-    iconTextClass: 'text-fuchsia-700 dark:text-fuchsia-400',
-    accentBarClass: 'bg-fuchsia-600 dark:bg-fuchsia-400',
-    newsCategory: 'Share Bazar',
-  },
-  {
-    id: 'Real Estate',
-    shortLabel: 'Real Estate',
-    Icon: Building2,
-    iconBgClass: 'bg-teal-500/10 dark:bg-teal-400/15',
-    iconTextClass: 'text-teal-700 dark:text-teal-400',
-    accentBarClass: 'bg-teal-600 dark:bg-teal-400',
-    newsCategory: 'Business',
-  },
-  {
-    id: 'Carbon Credits',
-    shortLabel: 'Carbon Credits',
-    Icon: Leaf,
-    iconBgClass: 'bg-green-500/10 dark:bg-green-400/15',
-    iconTextClass: 'text-green-700 dark:text-green-400',
-    accentBarClass: 'bg-green-600 dark:bg-green-400',
-    newsCategory: 'Business',
-  },
+  { id: 'Gold', shortLabel: 'Gold & Bullion', Icon: Crown, iconColorClass: 'text-amber-600 dark:text-amber-400', newsCategory: 'Gold' },
+  { id: 'Stock', shortLabel: 'Equities & DSE', Icon: BarChart3, iconColorClass: 'text-blue-600 dark:text-blue-400', newsCategory: 'Share Bazar' },
+  { id: 'Forex', shortLabel: 'FX & Taka', Icon: ArrowLeftRight, iconColorClass: 'text-emerald-600 dark:text-emerald-400', newsCategory: 'Economy' },
+  { id: 'Cryptocurrency', shortLabel: 'Crypto Spot', Icon: Coins, iconColorClass: 'text-indigo-600 dark:text-indigo-400', newsCategory: 'Coin' },
+  { id: 'Silver', shortLabel: 'Silver', Icon: Gem, iconColorClass: 'text-slate-600 dark:text-slate-300', newsCategory: 'Gold' },
+  { id: 'Crude Oil', shortLabel: 'Crude Oil', Icon: Droplet, iconColorClass: 'text-neutral-700 dark:text-neutral-300', newsCategory: 'Economy' },
+  { id: 'Natural Gas', shortLabel: 'Natural Gas', Icon: Flame, iconColorClass: 'text-orange-600 dark:text-orange-400', newsCategory: 'Economy' },
+  { id: 'Copper', shortLabel: 'Copper', Icon: Layers, iconColorClass: 'text-rose-700 dark:text-rose-400', newsCategory: 'Business' },
+  { id: 'Agricultural Commodities', shortLabel: 'Agri & Grain', Icon: Wheat, iconColorClass: 'text-lime-700 dark:text-lime-400', newsCategory: 'Food' },
+  { id: 'Bonds', shortLabel: 'Sovereign Bonds', Icon: Landmark, iconColorClass: 'text-sky-700 dark:text-sky-400', newsCategory: 'Economy' },
+  { id: 'ETFs', shortLabel: 'Global ETFs', Icon: PieChart, iconColorClass: 'text-violet-600 dark:text-violet-400', newsCategory: 'Share Bazar' },
+  { id: 'Futures', shortLabel: 'Index Futures', Icon: CalendarClock, iconColorClass: 'text-cyan-700 dark:text-cyan-400', newsCategory: 'Share Bazar' },
+  { id: 'Options', shortLabel: 'Volatility & Opt.', Icon: SlidersHorizontal, iconColorClass: 'text-fuchsia-700 dark:text-fuchsia-400', newsCategory: 'Share Bazar' },
+  { id: 'Real Estate', shortLabel: 'REITs & Property', Icon: Building2, iconColorClass: 'text-teal-700 dark:text-teal-400', newsCategory: 'Business' },
+  { id: 'Carbon Credits', shortLabel: 'Carbon Markets', Icon: Leaf, iconColorClass: 'text-green-700 dark:text-green-400', newsCategory: 'Business' },
 ];
 
 function inferAssetCategory(item: MarketIndexQuote): MarketAssetCategory {
@@ -265,7 +142,7 @@ function formatInstrumentPrice(
 }
 
 /**
- * Markets & Commodities: Clean 15-Category Responsive Live Desk
+ * Markets & Commodities: Classic Financial Broadsheet Desk
  */
 export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
   const { setSelectedCategory, setSelectedTag, setSearchQuery, setActiveView, siteSettings } =
@@ -273,10 +150,9 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
 
   const [marketData, setMarketData] = useState<LiveMarketPayload | null>(null);
   const [loadingMarkets, setLoadingMarkets] = useState(true);
-  const [selectedAsset, setSelectedAsset] = useState<MarketAssetCategory | null>(null);
+  const [selectedAsset, setSelectedAsset] = useState<MarketAssetCategory>('Gold');
 
   const primaryColor = siteSettings.primaryColor || '#E1262D';
-  const secondaryColor = siteSettings.secondaryColor || '#0D47FF';
 
   const loadMarkets = useCallback(async (force = false) => {
     setLoadingMarkets(true);
@@ -287,7 +163,7 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
         setMarketData(json);
       }
     } catch {
-      // Retain existing state if network request fails
+      // Keep prior market data cleanly on transient fetch error
     } finally {
       setLoadingMarkets(false);
     }
@@ -314,6 +190,30 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
 
     for (const meta of MARKET_CATEGORIES) {
       map.set(meta.id, []);
+    }
+
+    if (marketData?.goldBdtEstimate) {
+      const goldList = map.get('Gold');
+      if (goldList) {
+        goldList.push(
+          {
+            id: 'BDT-24K',
+            label: 'Dhaka 24K Bullion (BAJUS Est.)',
+            ticker: '24K / Bhori',
+            formattedPrice: `৳${marketData.goldBdtEstimate.spot24kPerBhoriBdt.toLocaleString('en-US')}`,
+            changePct: null,
+            unitLabel: 'BDT Spot',
+          },
+          {
+            id: 'BDT-22K',
+            label: 'Dhaka 22K Jewelry Grade',
+            ticker: '22K / Bhori',
+            formattedPrice: `৳${marketData.goldBdtEstimate.spot22kPerBhoriBdt.toLocaleString('en-US')}`,
+            changePct: null,
+            unitLabel: 'BDT Spot',
+          }
+        );
+      }
     }
 
     if (marketData?.coins) {
@@ -349,41 +249,34 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
       }
     }
 
-    if (marketData?.goldBdtEstimate) {
-      const goldList = map.get('Gold');
-      if (goldList) {
-        goldList.push(
-          {
-            id: 'BDT-24K',
-            label: 'Dhaka 24K Bullion',
-            ticker: '24K/Bhori',
-            formattedPrice: `৳${marketData.goldBdtEstimate.spot24kPerBhoriBdt.toLocaleString('en-US')}`,
-            changePct: null,
-            unitLabel: 'BDT Spot',
-          },
-          {
-            id: 'BDT-22K',
-            label: 'Dhaka 22K Bullion',
-            ticker: '22K/Bhori',
-            formattedPrice: `৳${marketData.goldBdtEstimate.spot22kPerBhoriBdt.toLocaleString('en-US')}`,
-            changePct: null,
-            unitLabel: 'BDT Spot',
-          }
-        );
-      }
-    }
-
     return map;
   }, [marketData]);
 
+  const headlineBenchmarks = useMemo(() => {
+    const rows: Array<{ label: string; value: string; delta: number | null; asset: MarketAssetCategory }> = [];
+    const fxPrimary = (quotesByCategory.get('Forex') || [])[0];
+    const goldPrimary = (quotesByCategory.get('Gold') || [])[0];
+    const stockPrimary = (quotesByCategory.get('Stock') || [])[0];
+    const cryptoPrimary = (quotesByCategory.get('Cryptocurrency') || [])[0];
+    const oilPrimary = (quotesByCategory.get('Crude Oil') || [])[0];
+
+    if (goldPrimary) rows.push({ label: goldPrimary.ticker, value: goldPrimary.formattedPrice, delta: goldPrimary.changePct, asset: 'Gold' });
+    if (fxPrimary) rows.push({ label: fxPrimary.label, value: fxPrimary.formattedPrice, delta: fxPrimary.changePct, asset: 'Forex' });
+    if (stockPrimary) rows.push({ label: stockPrimary.label, value: stockPrimary.formattedPrice, delta: stockPrimary.changePct, asset: 'Stock' });
+    if (cryptoPrimary) rows.push({ label: cryptoPrimary.ticker, value: cryptoPrimary.formattedPrice, delta: cryptoPrimary.changePct, asset: 'Cryptocurrency' });
+    if (oilPrimary) rows.push({ label: oilPrimary.label, value: oilPrimary.formattedPrice, delta: oilPrimary.changePct, asset: 'Crude Oil' });
+
+    return rows;
+  }, [quotesByCategory]);
+
   const renderDelta = (pct: number | null) => {
     if (pct === null || Number.isNaN(pct)) {
-      return <span className="font-mono text-[11px] text-neutral-400 tabular-nums">—</span>;
+      return <span className="font-mono text-[11px] text-neutral-400 tabular-nums">Spot</span>;
     }
     const positive = pct >= 0;
     return (
       <span
-        className={`inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+        className={`inline-flex items-center gap-1 font-mono text-[11px] font-bold tabular-nums ${
           positive ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
         }`}
       >
@@ -401,10 +294,8 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
       ? section.title
       : 'Markets & Commodities';
 
-  const activeCategoryMeta = selectedAsset
-    ? MARKET_CATEGORIES.find((c) => c.id === selectedAsset) || null
-    : null;
-  const activeQuotes = selectedAsset ? quotesByCategory.get(selectedAsset) || [] : [];
+  const activeCategoryMeta = MARKET_CATEGORIES.find((c) => c.id === selectedAsset) || MARKET_CATEGORIES[0];
+  const activeQuotes = quotesByCategory.get(activeCategoryMeta.id) || [];
 
   return (
     <div>
@@ -416,69 +307,88 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
       >
         <div
           id="section-famous-topics"
-          className="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-sm overflow-hidden"
+          className="bg-[#FAF8F4] dark:bg-[#0E131E] text-neutral-900 dark:text-white border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden"
         >
-          {/* Editorial Spectrum Top Rule */}
-          <div
-            style={{
-              backgroundImage: `linear-gradient(to right, ${primaryColor}, ${secondaryColor}, #D97706)`,
-            }}
-            className="h-[3px] w-full"
-          />
+          {/* Classic Broadsheet Double Masthead Rule */}
+          <div className="border-b border-neutral-900/15 dark:border-neutral-800 px-4 py-4 sm:px-6 bg-white dark:bg-[#111726]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  style={{ backgroundColor: primaryColor }}
+                  className="w-8 h-8 rounded-sm text-white flex items-center justify-center shrink-0"
+                >
+                  <LineChart className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-neutral-500 dark:text-neutral-400">
+                    Financial Broadsheet Desk · Equities, Bullion &amp; FX
+                  </div>
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-neutral-950 dark:text-white tracking-tight truncate">
+                    {sectionHeading}
+                  </h2>
+                </div>
+              </div>
 
-          {/* Compact Header */}
-          <div className="px-4 py-3.5 sm:px-6 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/50 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                style={{ backgroundColor: primaryColor }}
-                className="w-8 h-8 rounded-lg text-white flex items-center justify-center shrink-0"
-              >
-                <LineChart className="w-4 h-4" />
-              </span>
-              <h2 className="font-display text-lg sm:text-xl font-bold text-neutral-900 dark:text-white tracking-tight truncate">
-                {sectionHeading}
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {selectedAsset && (
+              <div className="flex items-center gap-3 shrink-0">
+                {marketData?.fetchedAt && (
+                  <span className="hidden md:inline font-mono text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
+                    Updated{' '}
+                    {new Date(marketData.fetchedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() => setSelectedAsset(null)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:border-neutral-400 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer whitespace-nowrap"
+                  onClick={() => void loadMarkets(true)}
+                  aria-label="Refresh market quotes"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-sm border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:border-[#E1262D] text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>All</span>
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 shrink-0 ${loadingMarkets ? 'animate-spin text-[#E1262D]' : ''}`}
+                  />
+                  <span>{loadingMarkets ? 'Syncing' : 'Refresh'}</span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void loadMarkets(true)}
-                aria-label="Refresh markets"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:border-[#E1262D] text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 shrink-0 ${loadingMarkets ? 'animate-spin text-[#E1262D]' : ''}`}
-                />
-                <span>{loadingMarkets ? 'Updating' : 'Refresh'}</span>
-              </button>
+              </div>
             </div>
+
+            {/* Key Benchmarks Ribbon */}
+            {headlineBenchmarks.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-neutral-200/80 dark:border-neutral-800 flex items-center gap-6 overflow-x-auto no-scrollbar text-xs">
+                {headlineBenchmarks.map((bm) => (
+                  <button
+                    key={bm.label}
+                    type="button"
+                    onClick={() => setSelectedAsset(bm.asset)}
+                    className="inline-flex items-center gap-2 shrink-0 cursor-pointer hover:text-[#E1262D] transition-colors"
+                  >
+                    <span className="font-mono text-[11px] uppercase text-neutral-500 dark:text-neutral-400">
+                      {bm.label}
+                    </span>
+                    <span className="font-mono font-bold text-neutral-950 dark:text-white tabular-nums">
+                      {bm.value}
+                    </span>
+                    {renderDelta(bm.delta)}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* 15-Category Responsive Grid */}
-          <div className="p-4 sm:p-5">
+          <div className="p-4 sm:p-6 space-y-5">
+            {/* 15-Category Editorial Instrument Selector Grid */}
             {loadingMarkets && !marketData ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
                 {MARKET_CATEGORIES.map((cat) => (
                   <div
                     key={cat.id}
-                    className="h-[104px] rounded-xl bg-neutral-100 dark:bg-neutral-800/70 animate-pulse"
+                    className="h-[88px] rounded-sm bg-neutral-200/60 dark:bg-neutral-800/70 animate-pulse"
                   />
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
                 {MARKET_CATEGORIES.map((cat) => {
                   const list = quotesByCategory.get(cat.id) || [];
                   const primary = list[0];
@@ -489,52 +399,27 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => setSelectedAsset(isSelected ? null : cat.id)}
+                      onClick={() => setSelectedAsset(cat.id)}
                       aria-pressed={isSelected}
-                      className={`group relative text-left p-3.5 rounded-xl border transition-all duration-150 cursor-pointer flex flex-col justify-between min-h-[104px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E1262D] ${
+                      style={isSelected ? { borderTopColor: primaryColor } : undefined}
+                      className={`group text-left p-3 rounded-sm border transition-all duration-150 cursor-pointer flex flex-col justify-between min-h-[88px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E1262D] ${
                         isSelected
-                          ? 'bg-white dark:bg-neutral-950 border-neutral-900 dark:border-white shadow-sm ring-1 ring-neutral-900/10 dark:ring-white/20'
-                          : 'bg-neutral-50/75 dark:bg-neutral-950/60 border-neutral-200/85 dark:border-neutral-800 hover:bg-white dark:hover:bg-neutral-950 hover:border-neutral-300 dark:hover:border-neutral-700'
+                          ? 'bg-white dark:bg-[#141C2E] border-neutral-900 dark:border-neutral-200 border-t-2 shadow-xs'
+                          : 'bg-white/75 dark:bg-[#111726]/80 border-neutral-200 dark:border-neutral-800 hover:bg-white dark:hover:bg-[#141C2E] hover:border-neutral-400 dark:hover:border-neutral-600'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${cat.iconBgClass} ${cat.iconTextClass}`}
-                        >
-                          <Icon className="w-4 h-4" />
+                        <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${isSelected ? 'text-neutral-950 dark:text-white' : 'text-neutral-700 dark:text-neutral-200'} truncate`}>
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${cat.iconColorClass}`} />
+                          <span className="truncate">{cat.shortLabel}</span>
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                        <span className="font-mono text-sm sm:text-[15px] font-extrabold text-neutral-950 dark:text-white tabular-nums truncate">
+                          {primary ? primary.formattedPrice : '—'}
                         </span>
                         {renderDelta(primary?.changePct ?? null)}
-                      </div>
-
-                      <div className="mt-2.5 min-w-0">
-                        <div className="text-xs font-bold text-neutral-900 dark:text-white leading-snug">
-                          {cat.shortLabel}
-                        </div>
-                        <div className="mt-1 flex items-baseline justify-between gap-2">
-                          <span className="font-mono text-sm font-extrabold text-neutral-900 dark:text-neutral-100 tabular-nums truncate">
-                            {primary ? primary.formattedPrice : '—'}
-                          </span>
-                          <span className="font-mono text-[10px] text-neutral-500 dark:text-neutral-400 uppercase shrink-0">
-                            {primary ? primary.ticker : cat.shortLabel.slice(0, 4)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="mt-2 h-0.5 w-full rounded-full bg-neutral-200/75 dark:bg-neutral-800 overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            primary && primary.changePct !== null && primary.changePct < 0
-                              ? 'bg-rose-500'
-                              : cat.accentBarClass
-                          }`}
-                          style={{
-                            width: isSelected
-                              ? '100%'
-                              : primary && primary.changePct !== null
-                                ? `${Math.max(18, Math.min(100, Math.round(Math.abs(primary.changePct) * 20)))}%`
-                                : '28%',
-                          }}
-                        />
                       </div>
                     </button>
                   );
@@ -542,64 +427,78 @@ export function MarketsCommoditiesSection({ section, editBar }: SectionProps) {
               </div>
             )}
 
-            {/* Selected Asset Quote Strip */}
-            {activeCategoryMeta && activeQuotes.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-neutral-200 dark:border-neutral-800 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${activeCategoryMeta.iconBgClass} ${activeCategoryMeta.iconTextClass}`}
-                    >
-                      <activeCategoryMeta.Icon className="w-4 h-4" />
-                    </span>
-                    <span className="text-sm font-bold text-neutral-900 dark:text-white truncate">
-                      {activeCategoryMeta.id}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery(activeCategoryMeta.newsSearch || '');
-                      setSelectedTag('All');
-                      if (activeCategoryMeta.newsCategory) {
-                        setSelectedCategory(activeCategoryMeta.newsCategory);
-                      }
-                      setActiveView('frontpage');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-600 dark:text-neutral-300 hover:text-[#E1262D] cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span>Reports</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
+            {/* Classic Financial Broadsheet Detail Ledger */}
+            <div className="bg-white dark:bg-[#111726] border border-neutral-200 dark:border-neutral-800 rounded-sm overflow-hidden">
+              <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3 bg-neutral-50/80 dark:bg-neutral-950/60">
+                <div className="flex items-center gap-2 min-w-0">
+                  <activeCategoryMeta.Icon className={`w-4 h-4 shrink-0 ${activeCategoryMeta.iconColorClass}`} />
+                  <h3 className="font-display text-base font-bold text-neutral-950 dark:text-white truncate">
+                    {activeCategoryMeta.id} — Spot &amp; Benchmark Ledger
+                  </h3>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                  {activeQuotes.map((q) => (
-                    <div
-                      key={q.id}
-                      className="px-3.5 py-2.5 rounded-lg bg-neutral-50/90 dark:bg-neutral-950/75 border border-neutral-200/80 dark:border-neutral-800 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-neutral-800 dark:text-neutral-100 truncate">
-                          {q.label}
-                        </div>
-                        <div className="font-mono text-[10px] text-neutral-500 dark:text-neutral-400">
-                          {q.ticker} · {q.unitLabel}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-mono text-sm font-bold text-neutral-900 dark:text-white tabular-nums">
-                          {q.formattedPrice}
-                        </div>
-                        <div className="flex justify-end">{renderDelta(q.changePct)}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery(activeCategoryMeta.newsSearch || '');
+                    setSelectedTag('All');
+                    if (activeCategoryMeta.newsCategory) {
+                      setSelectedCategory(activeCategoryMeta.newsCategory);
+                    }
+                    setActiveView('frontpage');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#E1262D] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>Open {activeCategoryMeta.newsCategory || 'Markets'} Desk Reports</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            )}
+
+              {activeQuotes.length === 0 ? (
+                <div className="p-6 text-center text-xs text-neutral-500">
+                  Live market feeds for {activeCategoryMeta.id} are currently syncing. Click Refresh above or explore the desk reports.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-neutral-200 dark:border-neutral-800 font-mono text-[10px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                        <th className="py-2.5 px-4">Instrument</th>
+                        <th className="py-2.5 px-4">Symbol / Grade</th>
+                        <th className="py-2.5 px-4">Basis</th>
+                        <th className="py-2.5 px-4 text-right">Last Quote</th>
+                        <th className="py-2.5 px-4 text-right">Change</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+                      {activeQuotes.map((q) => (
+                        <tr
+                          key={q.id}
+                          className="hover:bg-neutral-50/70 dark:hover:bg-white/[0.02] transition-colors"
+                        >
+                          <td className="py-2.5 px-4 font-semibold text-neutral-900 dark:text-white">
+                            {q.label}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {q.ticker}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {q.unitLabel}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono font-bold text-neutral-950 dark:text-white tabular-nums">
+                            {q.formattedPrice}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <div className="flex justify-end">{renderDelta(q.changePct)}</div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </section>

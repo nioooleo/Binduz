@@ -117,7 +117,10 @@ interface NewspaperContextValue {
   permissions: RolePermissionSet;
   rolePermissionMatrix: RolePermissionConfig[];
   isStaffAuthenticated: boolean;
-  loginUnified: (identifier: string, secret: string) => Promise<{ ok: boolean; error?: string }>;
+  loginUnified: (
+    identifier: string,
+    secret: string
+  ) => Promise<{ ok: boolean; error?: string; code?: string }>;
   loginWithAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
   claimAdminPasscode: (passcode: string, username?: string) => Promise<{ ok: boolean; error?: string }>;
   loginWithStaffCredentials: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -433,7 +436,7 @@ function sanitizeArticleForFirestore(
     category: article.category,
     status: article.status,
     authorId: sanitizeId(article.authorId),
-    authorName: clampString(article.authorName, 80, 'Binduz Staff'),
+    authorName: clampString(article.authorName, 80, 'iconpostbd Staff'),
     imageUrl: clampString(article.imageUrl, 600, '/src/assets/images/hero_climate_desk_1795430987467.jpg'),
     isBreaking: Boolean(article.isBreaking),
     isTrending: Boolean(article.isTrending),
@@ -604,7 +607,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [followedTopics, setFollowedTopics] = useState<CategoryName[]>(() => {
     const valid = new Set<string>(CATEGORIES);
     try {
-      const raw = localStorage.getItem('binduz_followed_topics');
+      const raw =
+        localStorage.getItem('iconpostbd_followed_topics') ||
+        localStorage.getItem('binduz_followed_topics');
       const parsed = raw ? (JSON.parse(raw) as string[]) : [];
       const filtered = parsed.filter((c) => valid.has(c)) as CategoryName[];
       return filtered.length > 0 ? filtered : ['Bangladesh National', 'Share Bazar', 'Cricket'];
@@ -638,7 +643,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() => {
     try {
-      const raw = localStorage.getItem('binduz_bookmarks');
+      const raw =
+        localStorage.getItem('iconpostbd_bookmarks') ||
+        localStorage.getItem('binduz_bookmarks');
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -648,7 +655,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const [likedArticleIds, setLikedArticleIds] = useState<string[]>(() => {
     try {
-      const raw = localStorage.getItem('binduz_likes');
+      const raw =
+        localStorage.getItem('iconpostbd_likes') ||
+        localStorage.getItem('binduz_likes');
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -689,14 +698,14 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('binduz_theme') === 'dark';
+      return (localStorage.getItem('iconpostbd_theme') || localStorage.getItem('binduz_theme')) === 'dark';
     } catch {
       return false;
     }
   });
   const [language, setLanguageState] = useState<LanguageCode>(() => {
     try {
-      const saved = localStorage.getItem('binduz_lang') as LanguageCode;
+      const saved = (localStorage.getItem('iconpostbd_lang') || localStorage.getItem('binduz_lang')) as LanguageCode;
       return saved && I18N_DICT[saved] ? saved : 'en';
     } catch {
       return 'en';
@@ -739,12 +748,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const normalizeLoadedSections = useCallback((rawSections: HomepageSection[]): HomepageSection[] => {
     const deduped = new globalThis.Map<string, HomepageSection>();
     rawSections.forEach((sec) => {
-      if (
-        sec.sectionType !== 'crawler_endpoints' &&
-        sec.sectionType !== 'sports_arena' &&
-        sec.sectionType !== 'famous_topics_hub' &&
-        sec.id
-      ) {
+      if (sec.id) {
         if (
           sec.sectionType === 'markets_commodities_pulse' &&
           (sec.title === 'Share Bazar, Coin & Gold Desk' || /Live Financial Desk/i.test(sec.title || ''))
@@ -799,13 +803,25 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       }
     });
     const cleaned = Array.from(deduped.values());
+    const hasFooterNav = cleaned.some((n) => n.location === 'footer');
+    if (!hasFooterNav) {
+      DEFAULT_NAVIGATION_ITEMS.filter((n) => n.location === 'footer').forEach((fn) => {
+        cleaned.push(fn);
+      });
+    }
     return [...cleaned].sort((a, b) => a.orderIndex - b.orderIndex);
   }, []);
 
   const syncServerStoreIntoState = useCallback((s: Record<string, unknown>) => {
     if (Array.isArray(s.articles)) setServerArticles(s.articles as Article[]);
     if (Array.isArray(s.pages) && s.pages.length > 0) {
-      setServerPages(s.pages as CmsPage[]);
+      const serverList = s.pages as CmsPage[];
+      const seenSlugs = new Set(serverList.map((p) => String(p.slug || '').toLowerCase()));
+      const mergedPages = [
+        ...serverList,
+        ...DEFAULT_CMS_PAGES.filter((def) => !seenSlugs.has(def.slug.toLowerCase())),
+      ];
+      setServerPages(mergedPages);
     }
     if (Array.isArray(s.homepageSections) && s.homepageSections.length > 0) {
       const normalized = normalizeLoadedSections(s.homepageSections as HomepageSection[]);
@@ -836,14 +852,51 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       setRolePermissionMatrix(s.rolePermissions as RolePermissionConfig[]);
     }
     if (s.siteSettings && typeof s.siteSettings === 'object') {
-      const nextSet = { ...DEFAULT_SITE_SETTINGS, ...(s.siteSettings as Partial<SiteSettings>) };
+      const incoming = s.siteSettings as Partial<SiteSettings>;
+      const rawName = String(incoming.siteName || '').trim();
+      const isLegacyBrand = !rawName || /^(binduz|iconpsotbd)$/i.test(rawName);
+      const nextSet: SiteSettings = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...incoming,
+        siteName: isLegacyBrand ? DEFAULT_SITE_SETTINGS.siteName : rawName,
+        brandMarkText:
+          isLegacyBrand && (!incoming.brandMarkText || incoming.brandMarkText === 'B')
+            ? DEFAULT_SITE_SETTINGS.brandMarkText
+            : incoming.brandMarkText || DEFAULT_SITE_SETTINGS.brandMarkText,
+        siteIconUrl: String(incoming.siteIconUrl || '').trim() || DEFAULT_SITE_SETTINGS.siteIconUrl,
+        faviconUrl: String(incoming.faviconUrl || '').trim() || DEFAULT_SITE_SETTINGS.faviconUrl,
+        seoSettings: {
+          ...(DEFAULT_SITE_SETTINGS.seoSettings || {}),
+          ...(incoming.seoSettings || {}),
+          rankingWeights: {
+            ...DEFAULT_SITE_SETTINGS.seoSettings!.rankingWeights!,
+            ...(incoming.seoSettings?.rankingWeights || {}),
+          },
+        },
+        monetizationSettings: {
+          ...(DEFAULT_SITE_SETTINGS.monetizationSettings!),
+          ...(incoming.monetizationSettings || {}),
+          adsense: {
+            ...(DEFAULT_SITE_SETTINGS.monetizationSettings!.adsense),
+            ...(incoming.monetizationSettings?.adsense || {}),
+          },
+        },
+        ...(isLegacyBrand && typeof incoming.footerCopyright === 'string' && /binduz/i.test(incoming.footerCopyright)
+          ? { footerCopyright: DEFAULT_SITE_SETTINGS.footerCopyright }
+          : {}),
+      };
       if (nextSet.headerCtaLabel === 'Staff Portal' || nextSet.headerCtaUrl === 'view:admin_login') {
         nextSet.headerCtaLabel = DEFAULT_SITE_SETTINGS.headerCtaLabel;
         nextSet.headerCtaUrl = DEFAULT_SITE_SETTINGS.headerCtaUrl;
       }
       setSiteSettings(nextSet);
       try {
-        if (!localStorage.getItem('binduz_lang') && nextSet.defaultLanguage && I18N_DICT[nextSet.defaultLanguage]) {
+        if (
+          !localStorage.getItem('iconpostbd_lang') &&
+          !localStorage.getItem('binduz_lang') &&
+          nextSet.defaultLanguage &&
+          I18N_DICT[nextSet.defaultLanguage]
+        ) {
           setLanguageState(nextSet.defaultLanguage);
         }
       } catch {
@@ -955,7 +1008,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const brandName = (siteSettings.siteName || 'BINDUZ').trim() || 'BINDUZ';
+    const brandName = (siteSettings.siteName || 'iconpostbd').trim() || 'iconpostbd';
     const tagline = (siteSettings.tagline || 'Bangladesh & International Broadsheet').trim();
     const fullTitle = `${brandName} — ${tagline}`;
     if (activeView !== 'page') {
@@ -977,69 +1030,130 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       activeArticle?.excerpt ||
       siteSettings.footerBio ||
       tagline;
+    const keywords =
+      (activeArticle?.focusKeywords && activeArticle.focusKeywords.length > 0
+        ? activeArticle.focusKeywords.join(', ')
+        : activeArticle?.tags?.join(', ')) ||
+      siteSettings.seoSettings?.defaultKeywords ||
+      'iconpostbd, Bangladesh news, Share Bazar, economy, technology, cricket, international news';
+    const canonicalRoot =
+      safeAsset(siteSettings.primaryDomain) ||
+      safeAsset(siteSettings.seoSettings?.canonicalBaseUrl) ||
+      window.location.origin;
+    const cleanCanonicalRoot = canonicalRoot.replace(/\/+$/, '');
+    const resolvedPageUrl = activeArticle
+      ? `${cleanCanonicalRoot}/?article=${encodeURIComponent(activeArticle.slug)}`
+      : `${cleanCanonicalRoot}/`;
+    const rawOgImage =
+      safeAsset(activeArticle?.ogImageUrl) ||
+      safeAsset(activeArticle?.imageUrl) ||
+      safeAsset(siteSettings.seoSettings?.socialDefaultOgImage) ||
+      '/pwa-512x512.png';
+    const absoluteOgImage = rawOgImage.startsWith('http')
+      ? rawOgImage
+      : `${cleanCanonicalRoot}${rawOgImage}`;
+
     upsertMeta('name', 'description', desc);
+    upsertMeta('name', 'keywords', keywords);
+    upsertMeta('name', 'author', activeArticle?.authorName || `${brandName} Editorial Desk`);
+    upsertMeta('name', 'publisher', brandName);
     upsertMeta('property', 'og:site_name', brandName);
     upsertMeta('property', 'og:title', activeArticle ? `${activeArticle.title} | ${brandName}` : fullTitle);
     upsertMeta('property', 'og:description', desc);
+    upsertMeta('property', 'og:url', resolvedPageUrl);
+    upsertMeta('property', 'og:image', absoluteOgImage);
+    upsertMeta('name', 'twitter:title', activeArticle ? `${activeArticle.title} | ${brandName}` : fullTitle);
+    upsertMeta('name', 'twitter:description', desc);
+    upsertMeta('name', 'twitter:image', absoluteOgImage);
     upsertMeta('name', 'theme-color', siteSettings.primaryColor || '#E1262D');
     upsertMeta('name', 'apple-mobile-web-app-title', brandName);
-
-    const faviconHref = safeAsset(siteSettings.faviconUrl) || safeAsset(siteSettings.siteIconUrl) || '/icon.svg';
-    const cleanFavPath = faviconHref.split('?')[0].toLowerCase();
-    const favType = cleanFavPath.endsWith('.svg')
-      ? 'image/svg+xml'
-      : cleanFavPath.endsWith('.ico')
-        ? 'image/x-icon'
-        : cleanFavPath.endsWith('.png')
-          ? 'image/png'
-          : cleanFavPath.endsWith('.webp')
-            ? 'image/webp'
-            : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')
-              ? 'image/jpeg'
-              : '';
-    const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
-    if (iconLinks.length > 0) {
-      iconLinks.forEach((lnk) => {
-        lnk.setAttribute('href', faviconHref);
-        if (favType) lnk.setAttribute('type', favType);
-        else lnk.removeAttribute('type');
-      });
-    } else {
-      const lnk = document.createElement('link');
-      lnk.setAttribute('rel', 'icon');
-      if (favType) lnk.setAttribute('type', favType);
-      lnk.setAttribute('href', faviconHref);
-      document.head.appendChild(lnk);
+    if (siteSettings.seoSettings?.googleSiteVerification?.trim()) {
+      upsertMeta('name', 'google-site-verification', siteSettings.seoSettings.googleSiteVerification.trim());
+    }
+    if (siteSettings.seoSettings?.bingSiteVerification?.trim()) {
+      upsertMeta('name', 'msvalidate.01', siteSettings.seoSettings.bingSiteVerification.trim());
     }
 
-    const touchHref = safeAsset(siteSettings.siteIconUrl) || safeAsset(siteSettings.faviconUrl) || '/apple-touch-icon.png';
+    const orgScript = document.getElementById('iconpostbd-org-jsonld');
+    if (orgScript) {
+      const sameAs = (siteSettings.seoSettings?.organizationSameAs || []).filter(Boolean);
+      const rawLogo =
+        safeAsset(siteSettings.siteIconUrl) || '/pwa-512x512.png';
+      const absLogo = rawLogo.startsWith('http') ? rawLogo : `${cleanCanonicalRoot}${rawLogo}`;
+      orgScript.textContent = JSON.stringify({
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'NewsMediaOrganization',
+            '@id': `${cleanCanonicalRoot}/#organization`,
+            name: brandName,
+            alternateName: `${brandName} — ${tagline}`,
+            url: `${cleanCanonicalRoot}/`,
+            description: siteSettings.footerBio || tagline,
+            logo: { '@type': 'ImageObject', url: absLogo },
+            ...(sameAs.length > 0 ? { sameAs } : {}),
+          },
+          {
+            '@type': 'WebSite',
+            '@id': `${cleanCanonicalRoot}/#website`,
+            name: brandName,
+            url: `${cleanCanonicalRoot}/`,
+            publisher: { '@id': `${cleanCanonicalRoot}/#organization` },
+            potentialAction: {
+              '@type': 'SearchAction',
+              target: `${cleanCanonicalRoot}/?q={search_term_string}`,
+              'query-input': 'required name=search_term_string',
+            },
+          },
+        ],
+      });
+    }
+
+    const customFav = safeAsset(siteSettings.faviconUrl);
+    const isDefaultPngFav = !customFav || customFav === '/favicon-48x48.png' || customFav === '/favicon.ico';
+    if (!isDefaultPngFav) {
+      const faviconHref = customFav;
+      const cleanFavPath = faviconHref.split('?')[0].toLowerCase();
+      const favType = cleanFavPath.endsWith('.svg')
+        ? 'image/svg+xml'
+        : cleanFavPath.endsWith('.ico')
+          ? 'image/x-icon'
+          : cleanFavPath.endsWith('.png')
+            ? 'image/png'
+            : cleanFavPath.endsWith('.webp')
+              ? 'image/webp'
+              : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')
+                ? 'image/jpeg'
+                : '';
+      const iconLinks = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
+      if (iconLinks.length > 0) {
+        iconLinks.forEach((lnk) => {
+          lnk.setAttribute('href', faviconHref);
+          if (favType) lnk.setAttribute('type', favType);
+          else lnk.removeAttribute('type');
+        });
+      }
+    }
+
+    const touchHref = safeAsset(siteSettings.siteIconUrl) || '/apple-touch-icon.png';
     let touchEl = document.querySelector('link[rel="apple-touch-icon"]');
     if (!touchEl) {
       touchEl = document.createElement('link');
       touchEl.setAttribute('rel', 'apple-touch-icon');
       document.head.appendChild(touchEl);
     }
-    touchEl.setAttribute('href', touchHref);
+    touchEl.setAttribute('href', touchHref === '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg' ? '/apple-touch-icon.png' : touchHref);
 
-    const canonicalRoot =
-      safeAsset(siteSettings.primaryDomain) ||
-      safeAsset(siteSettings.seoSettings?.canonicalBaseUrl) ||
-      window.location.origin;
     let canonEl = document.querySelector('link[rel="canonical"]');
     if (!canonEl) {
       canonEl = document.createElement('link');
       canonEl.setAttribute('rel', 'canonical');
       document.head.appendChild(canonEl);
     }
-    canonEl.setAttribute(
-      'href',
-      activeArticle
-        ? `${canonicalRoot.replace(/\/+$/, '')}/?article=${encodeURIComponent(activeArticle.slug)}`
-        : `${canonicalRoot.replace(/\/+$/, '')}/`
-    );
+    canonEl.setAttribute('href', resolvedPageUrl);
 
     try {
-      localStorage.setItem('binduz_theme', darkMode ? 'dark' : 'light');
+      localStorage.setItem('iconpostbd_theme', darkMode ? 'dark' : 'light');
     } catch {
       // ignore
     }
@@ -1059,7 +1173,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     (lang: LanguageCode) => {
       setLanguageState(lang);
       try {
-        localStorage.setItem('binduz_lang', lang);
+        localStorage.setItem('iconpostbd_lang', lang);
       } catch {
         // ignore
       }
@@ -1077,7 +1191,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     setFollowedTopics((prev) => {
       const next = prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat];
       try {
-        localStorage.setItem('binduz_followed_topics', JSON.stringify(next));
+        localStorage.setItem('iconpostbd_followed_topics', JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -1182,8 +1296,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
 
     try {
-      if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('binduz_pv_tracked')) {
-        sessionStorage.setItem('binduz_pv_tracked', '1');
+      if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('iconpostbd_pv_tracked')) {
+        sessionStorage.setItem('iconpostbd_pv_tracked', '1');
         fetch('/api/analytics/event', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1304,7 +1418,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         if (!privSnap.exists()) {
           await setDoc(privRef, {
             uid: fbUser.uid,
-            email: fbUser.email || `${fbUser.uid}@users.binduz.news`,
+            email: fbUser.email || `${fbUser.uid}@users.iconpostbd.news`,
             role: initialRole,
             preferredLanguage: language,
             createdAt: serverTimestamp(),
@@ -1323,7 +1437,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             displayName: clampString(fbUser.displayName || fbUser.email?.split('@')[0] || 'Reader', 80),
             ...(fbUser.photoURL ? { photoURL: clampString(fbUser.photoURL, 500) } : {}),
             role: resolvedRole,
-            title: isSuperAdminEmail ? 'Global Publisher & Super Admin' : 'Binduz Reader',
+            title: isSuperAdminEmail ? 'Global Publisher & Super Admin' : 'iconpostbd Reader',
             updatedAt: serverTimestamp(),
           });
         }
@@ -1687,10 +1801,23 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       doc(db, 'settings', 'global'),
       (snap) => {
         if (snap.exists()) {
+          const fbSettings = snap.data() as Partial<SiteSettings>;
+          const rawName = String(fbSettings.siteName || '').trim();
+          const isLegacyBrand = !rawName || /^(binduz|iconpsotbd)$/i.test(rawName);
           setSiteSettings((prev) => ({
             ...DEFAULT_SITE_SETTINGS,
             ...prev,
-            ...(snap.data() as SiteSettings),
+            ...fbSettings,
+            siteName: isLegacyBrand ? DEFAULT_SITE_SETTINGS.siteName : rawName,
+            brandMarkText:
+              isLegacyBrand && (!fbSettings.brandMarkText || fbSettings.brandMarkText === 'B')
+                ? DEFAULT_SITE_SETTINGS.brandMarkText
+                : fbSettings.brandMarkText || prev.brandMarkText || DEFAULT_SITE_SETTINGS.brandMarkText,
+            siteIconUrl: String(fbSettings.siteIconUrl || '').trim() || DEFAULT_SITE_SETTINGS.siteIconUrl,
+            faviconUrl: String(fbSettings.faviconUrl || '').trim() || DEFAULT_SITE_SETTINGS.faviconUrl,
+            ...(isLegacyBrand && typeof fbSettings.footerCopyright === 'string' && /binduz/i.test(fbSettings.footerCopyright)
+              ? { footerCopyright: DEFAULT_SITE_SETTINGS.footerCopyright }
+              : {}),
           }));
         }
       },
@@ -1738,7 +1865,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         const items = snap.docs.map((d) => d.data() as BookmarkItem);
         setBookmarks(items);
         try {
-          localStorage.setItem('binduz_bookmarks', JSON.stringify(items));
+          localStorage.setItem('iconpostbd_bookmarks', JSON.stringify(items));
         } catch {
           // ignore
         }
@@ -1875,6 +2002,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ identifier, secret }),
         });
         const parsed = await safeReadJsonResponse<{
+          code?: string;
           error?: string;
           mode?: string;
           token?: string;
@@ -1891,7 +2019,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         setAdminAuthStatus((prev) => ({ ...prev, checked: true, apiAvailable: true }));
         const data = parsed.data || {};
         if (!parsed.ok || !data.token) {
-          return { ok: false, error: data.error || 'Authentication failed.' };
+          return { ok: false, error: data.error || 'Authentication failed.', code: data.code };
         }
         if (data.mode === 'admin') {
           setStaffToken(null);
@@ -1899,7 +2027,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           setAdminToken(data.token);
           setAdminUsername(data.username || identifier.trim());
           setActualRole('Super Admin');
-          pushToast('Super Admin Authenticated', 'Unlocked full Binduz Editorial CMS & Newsroom controls.');
+          pushToast('Super Admin Authenticated', 'Unlocked full iconpostbd Editorial CMS & Newsroom controls.');
         } else {
           setAdminToken(null);
           setAdminUsername(null);
@@ -1947,7 +2075,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         setAdminToken(data.token);
         setAdminUsername(data.username || username || null);
         setActualRole('Super Admin');
-        pushToast('Admin Authenticated', 'Unlocked full Binduz Editorial CMS & Newsroom controls.');
+        pushToast('Admin Authenticated', 'Unlocked full iconpostbd Editorial CMS & Newsroom controls.');
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
@@ -1972,7 +2100,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         if (!parsed.isJson) {
           return {
             ok: false,
-            error: `Administrator setup endpoint (/api/admin/claim) is unavailable on this domain (HTTP ${parsed.status}). Make sure the full-stack Node server is running or continue with Google sign-in below.`,
+            error: `Administrator setup endpoint (/api/admin/claim) is unavailable on this domain (HTTP ${parsed.status}). Make sure the full-stack Node server is running on this host.`,
           };
         }
         const data = parsed.data || {};
@@ -2443,7 +2571,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           ];
       setBookmarks(nextLocal);
       try {
-        localStorage.setItem('binduz_bookmarks', JSON.stringify(nextLocal));
+        localStorage.setItem('iconpostbd_bookmarks', JSON.stringify(nextLocal));
       } catch {
         // ignore
       }
@@ -2502,7 +2630,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       const nextLocal = bookmarks.filter((b) => b.articleId !== articleId);
       setBookmarks(nextLocal);
       try {
-        localStorage.setItem('binduz_bookmarks', JSON.stringify(nextLocal));
+        localStorage.setItem('iconpostbd_bookmarks', JSON.stringify(nextLocal));
       } catch {
         // ignore
       }
@@ -2526,7 +2654,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       const next = liked ? likedArticleIds.filter((id) => id !== article.id) : [...likedArticleIds, article.id];
       setLikedArticleIds(next);
       try {
-        localStorage.setItem('binduz_likes', JSON.stringify(next));
+        localStorage.setItem('iconpostbd_likes', JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -2998,6 +3126,16 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           ...(partial.seoSettings || {}),
           canonicalBaseUrl: domainCandidate,
         },
+        monetizationSettings: {
+          ...(DEFAULT_SITE_SETTINGS.monetizationSettings!),
+          ...(siteSettings.monetizationSettings || {}),
+          ...(partial.monetizationSettings || {}),
+          adsense: {
+            ...(DEFAULT_SITE_SETTINGS.monetizationSettings!.adsense),
+            ...(siteSettings.monetizationSettings?.adsense || {}),
+            ...(partial.monetizationSettings?.adsense || {}),
+          },
+        },
         updatedBy: user?.uid || 'admin-desk',
       };
       setSiteSettings(merged);
@@ -3006,9 +3144,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       if (user) {
         try {
           await setDoc(doc(db, 'settings', 'global'), {
-            siteName: clampString(merged.siteName, 80, 'BINDUZ'),
+            siteName: clampString(merged.siteName, 80, 'iconpostbd'),
             tagline: clampString(merged.tagline || '', 180),
-            brandMarkText: clampString(merged.brandMarkText || 'B', 4),
+            brandMarkText: clampString(merged.brandMarkText || 'i', 4),
             siteIconUrl: clampString(merged.siteIconUrl || '', 600),
             faviconUrl: clampString(merged.faviconUrl || '', 600),
             primaryDomain: clampString(merged.primaryDomain || '', 240),

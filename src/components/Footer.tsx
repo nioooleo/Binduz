@@ -1,5 +1,17 @@
-import { ArrowUp, Check, Edit3, Headphones, Mail, MapPin, Shield, Video } from 'lucide-react';
-import React, { useState } from 'react';
+import {
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  Edit3,
+  Headphones,
+  Mail,
+  MapPin,
+  Rss,
+  Shield,
+  Video,
+  Check,
+} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
 import { ActiveView, CategoryName, NavigationItem } from '../types/newspaper';
 
@@ -10,7 +22,9 @@ function isSafeHttpOrLocalUrl(url?: string): boolean {
   if (
     trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('/src/assets/') ||
-    trimmed.startsWith('/assets/')
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/favicon') ||
+    trimmed.startsWith('/pwa-')
   ) {
     return true;
   }
@@ -56,16 +70,17 @@ export function Footer() {
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [showAllDesks, setShowAllDesks] = useState(false);
 
   const primaryColor = siteSettings.primaryColor || '#E1262D';
 
-  const footerLinks: NavigationItem[] = [
-    ...navigationItems
+  const footerLinks: NavigationItem[] = useMemo(() => {
+    const explicitFooter = navigationItems
       .filter((n) => n.location === 'footer' && n.visible)
-      .filter((n) => n.targetType !== 'view' || isStaffAuthenticated),
-    ...publishedPages
+      .filter((n) => n.targetType !== 'view' || isStaffAuthenticated);
+    const pageFooterExtras = publishedPages
       .filter((p) => p.showInFooter)
-      .filter((p) => !navigationItems.some((n) => n.targetType === 'page' && n.targetValue === p.slug))
+      .filter((p) => !explicitFooter.some((n) => n.targetType === 'page' && n.targetValue === p.slug))
       .map((p, idx) => ({
         id: `footer-page-${p.id}`,
         label: p.title,
@@ -74,8 +89,15 @@ export function Footer() {
         targetValue: p.slug,
         orderIndex: 100 + idx,
         visible: true,
-      })),
-  ];
+      }));
+    return [...explicitFooter, ...pageFooterExtras].sort((a, b) => a.orderIndex - b.orderIndex);
+  }, [navigationItems, publishedPages, isStaffAuthenticated]);
+
+  const visibleDesks = useMemo(
+    () => managedCategories.filter((c) => c.visible !== false),
+    [managedCategories]
+  );
+  const displayedDesks = showAllDesks ? visibleDesks : visibleDesks.slice(0, 10);
 
   const handleLinkClick = (item: NavigationItem) => {
     if (item.targetType === 'view' && isStaffAuthenticated) {
@@ -120,10 +142,10 @@ export function Footer() {
   return (
     <footer
       style={siteSettings.footerBgColor ? { backgroundColor: siteSettings.footerBgColor } : undefined}
-      className="bg-[#0B0F17] text-neutral-300 border-t border-neutral-800/90 mt-14"
+      className="bg-[#0B0F17] text-neutral-300 border-t-2 border-neutral-800 mt-14"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 sm:gap-10 text-xs">
-        {/* Column 1: Publication Identity & Broadcast Links */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-8 text-xs">
+        {/* Column 1: Publication Identity & Feeds */}
         <div className="sm:col-span-2 lg:col-span-4 space-y-4">
           <a
             href="/"
@@ -133,26 +155,26 @@ export function Footer() {
                 goHome();
               }
             }}
-            aria-label={`${siteSettings.siteName || 'BINDUZ'} Home`}
-            title={`Go to ${siteSettings.siteName || 'BINDUZ'} Homepage`}
+            aria-label={`${siteSettings.siteName || 'iconpostbd'} Home`}
+            title={`Go to ${siteSettings.siteName || 'iconpostbd'} Homepage`}
             className="inline-flex items-center gap-3 group cursor-pointer rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E1262D]"
           >
             {siteSettings.siteIconUrl && isSafeHttpOrLocalUrl(siteSettings.siteIconUrl) ? (
               <img
                 src={siteSettings.siteIconUrl}
-                alt={siteSettings.siteName || 'Site Icon'}
-                className="w-9 h-9 rounded-sm object-cover shrink-0 bg-white/10 group-hover:opacity-90 transition-opacity"
+                alt={siteSettings.siteName || 'iconpostbd'}
+                className="w-10 h-10 rounded-sm object-cover shrink-0 bg-white/10 group-hover:opacity-90 transition-opacity"
               />
             ) : (
               <span
                 style={{ backgroundColor: primaryColor }}
-                className="w-9 h-9 text-white font-display font-black text-lg flex items-center justify-center rounded-sm shrink-0 group-hover:opacity-90 transition-opacity"
+                className="w-10 h-10 text-white font-display font-black text-lg flex items-center justify-center rounded-sm shrink-0 group-hover:opacity-90 transition-opacity"
               >
-                {siteSettings.brandMarkText || 'B'}
+                {siteSettings.brandMarkText || 'i'}
               </span>
             )}
             <div className="min-w-0">
-              <div className="font-display font-bold text-lg text-white group-hover:text-[#E1262D] transition-colors tracking-tight truncate">
+              <div className="font-display font-bold text-xl text-white group-hover:text-[#E1262D] transition-colors tracking-tight truncate">
                 {siteSettings.siteName}
               </div>
               <div className="font-mono text-[10px] text-neutral-400 tracking-[0.14em] uppercase truncate">
@@ -163,17 +185,17 @@ export function Footer() {
 
           <p className="text-neutral-400 leading-relaxed max-w-sm">
             {siteSettings.footerBio ||
-              'Independent digital newspaper covering Bangladesh national news, politics, economy, business, technology, sports, entertainment, education, and international affairs.'}
+              'Independent digital newspaper delivering verified reporting across Bangladesh national affairs, politics, economy, Share Bazar, technology, sports, and world dispatches.'}
           </p>
 
-          <div className="pt-1 flex flex-wrap items-center gap-3">
+          <div className="pt-1 flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => scrollToHomeSection('section-video-news')}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Video className="w-3.5 h-3.5 text-[#E1262D]" />
-              <span>Video News</span>
+              <span>Video Desk</span>
             </button>
             <button
               type="button"
@@ -181,55 +203,133 @@ export function Footer() {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Headphones className="w-3.5 h-3.5 text-sky-400" />
-              <span>Listen to News</span>
+              <span>Audio Briefings</span>
             </button>
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-neutral-500">
+            <a
+              href="/rss.xml"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 hover:text-white transition-colors"
+            >
+              <Rss className="w-3 h-3 text-amber-400" />
+              <span>RSS</span>
+            </a>
+            <a href="/sitemap.xml" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+              Sitemap
+            </a>
+            <a href="/news-sitemap.xml" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+              Google News
+            </a>
+            <a href="/llms.txt" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+              LLMs.txt
+            </a>
+            <a href="/ads.txt" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+              ads.txt
+            </a>
           </div>
         </div>
 
-        {/* Column 2: Editorial Desks & Published Pages */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="text-xs font-bold uppercase tracking-wider text-white pb-2 border-b border-neutral-800/80">
-            {footerLinks.length > 0 ? 'Editorial Desks & Pages' : 'Editorial Desks'}
+        {/* Column 2: Curated Editorial Desks */}
+        <div className="lg:col-span-3 space-y-3.5">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-widest text-white pb-2 border-b border-neutral-800">
+            Editorial Desks
           </div>
-
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-            {managedCategories
-              .filter((c) => c.visible !== false)
-              .map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setActiveBureauFilterId(null);
-                    setSelectedTopic('All');
-                    setSelectedTag('All');
-                    setSelectedCategory(cat.name as CategoryName);
-                    setActiveView('frontpage');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="text-left text-neutral-400 hover:text-white py-0.5 transition-colors cursor-pointer truncate"
-                >
-                  {cat.name}
-                </button>
-              ))}
-            {footerLinks.map((item) => (
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+            {displayedDesks.map((cat) => (
               <button
-                key={item.id}
+                key={cat.id}
                 type="button"
-                onClick={() => handleLinkClick(item)}
-                className="text-left text-neutral-300 hover:text-white py-0.5 font-medium transition-colors cursor-pointer truncate"
+                onClick={() => {
+                  setSearchQuery('');
+                  setActiveBureauFilterId(null);
+                  setSelectedTopic('All');
+                  setSelectedTag('All');
+                  setSelectedCategory(cat.name as CategoryName);
+                  setActiveView('frontpage');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="text-left text-neutral-400 hover:text-white py-0.5 transition-colors cursor-pointer truncate"
               >
-                {item.label}
+                {cat.name}
               </button>
             ))}
           </div>
+          {visibleDesks.length > 10 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDesks((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-400 hover:text-white cursor-pointer pt-1"
+            >
+              {showAllDesks ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Show fewer desks</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>View all {visibleDesks.length} desks</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
-        {/* Column 3: News Bureaus & Daily Morning Brief */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="text-xs font-bold uppercase tracking-wider text-white pb-2 border-b border-neutral-800/80">
-            News Bureaus &amp; Daily Brief
+        {/* Column 3: Publication, Charter & Trust Pages */}
+        <div className="lg:col-span-2 space-y-3.5">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-widest text-white pb-2 border-b border-neutral-800">
+            Publication
+          </div>
+          <ul className="space-y-2">
+            {footerLinks.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => handleLinkClick(item)}
+                  className="text-left text-neutral-400 hover:text-white py-0.5 font-medium transition-colors cursor-pointer block w-full truncate"
+                >
+                  {item.label}
+                </button>
+              </li>
+            ))}
+            {footerLinks.length === 0 && (
+              <>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openCustomPage('magazine');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="text-left text-neutral-400 hover:text-white py-0.5 cursor-pointer"
+                  >
+                    Magazine
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openCustomPage('blog');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="text-left text-neutral-400 hover:text-white py-0.5 cursor-pointer"
+                  >
+                    Blog &amp; Essays
+                  </button>
+                </li>
+              </>
+            )}
+          </ul>
+        </div>
+
+        {/* Column 4: Regional Bureaus & Morning Dispatch */}
+        <div className="lg:col-span-3 space-y-4">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-widest text-white pb-2 border-b border-neutral-800">
+            Bureaus &amp; Dispatch
           </div>
 
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
@@ -247,7 +347,7 @@ export function Footer() {
                   setActiveView('frontpage');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className="flex items-center justify-between gap-2 text-left text-neutral-400 hover:text-white py-0.5 transition-colors cursor-pointer"
+                className="flex items-center justify-between gap-1.5 text-left text-neutral-400 hover:text-white py-0.5 transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1 truncate">
                   <MapPin className="w-3 h-3 text-[#E1262D] shrink-0" />
@@ -261,10 +361,10 @@ export function Footer() {
           </div>
 
           {siteSettings.showFooterNewsletter !== false && (
-            <form onSubmit={handleQuickSubscribe} className="pt-2 space-y-2">
+            <form onSubmit={handleQuickSubscribe} className="pt-1 space-y-2">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-neutral-300">
                 <Mail className="w-3.5 h-3.5 text-[#E1262D]" />
-                <span>Morning Dispatch Briefing</span>
+                <span>Morning Briefing</span>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -280,15 +380,15 @@ export function Footer() {
                   type="submit"
                   disabled={submitting}
                   style={{ backgroundColor: primaryColor }}
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
                   {subscribed ? (
                     <>
                       <Check className="w-3.5 h-3.5" />
-                      <span>Subscribed</span>
+                      <span>Saved</span>
                     </>
                   ) : (
-                    <span>{submitting ? 'Saving...' : 'Subscribe'}</span>
+                    <span>{submitting ? '...' : 'Join'}</span>
                   )}
                 </button>
               </div>
@@ -301,7 +401,7 @@ export function Footer() {
         <div className="border-t border-amber-800/60 bg-amber-950/40 px-4 py-2 text-xs">
           <div className="max-w-7xl mx-auto flex items-center justify-between">
             <span className="text-amber-200 font-medium">
-              Visual Edit Mode · Footer Bio, Copyright, Columns &amp; Newsletter
+              Visual Edit Mode · Footer Bio, Copyright, Navigation &amp; Newsletter
             </span>
             <button
               type="button"
@@ -315,7 +415,7 @@ export function Footer() {
         </div>
       )}
 
-      {/* Bottom Legal & Navigation Strip */}
+      {/* Bottom Legal & Edition Bar */}
       <div className="border-t border-neutral-800/80 bg-[#080B12]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-neutral-500">
           <div className="text-center sm:text-left">
@@ -349,7 +449,7 @@ export function Footer() {
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
               className="inline-flex items-center gap-1 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <span>Back to Top</span>
+              <span>Top</span>
               <ArrowUp className="w-3 h-3" />
             </button>
           </div>

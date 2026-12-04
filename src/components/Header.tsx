@@ -185,8 +185,8 @@ export function Header() {
               goHome();
             }
           }}
-          aria-label={`${siteSettings.siteName || 'BINDUZ'} Home`}
-          title={`Go to ${siteSettings.siteName || 'BINDUZ'} Homepage`}
+          aria-label={`${siteSettings.siteName || 'iconpostbd'} Home`}
+          title={`Go to ${siteSettings.siteName || 'iconpostbd'} Homepage`}
           className="flex items-center gap-2 shrink-0 cursor-pointer text-left group rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E1262D]"
         >
           {siteSettings.siteIconUrl && isSafeHttpOrLocalUrl(siteSettings.siteIconUrl) ? (
@@ -200,11 +200,11 @@ export function Header() {
               style={{ backgroundColor: brandColor }}
               className="w-7 h-7 sm:w-8 sm:h-8 text-white font-display font-black text-base sm:text-lg flex items-center justify-center rounded-sm shrink-0 group-hover:opacity-90 transition-opacity"
             >
-              {siteSettings.brandMarkText || 'B'}
+              {siteSettings.brandMarkText || 'i'}
             </span>
           )}
           <span className="font-display font-extrabold text-base sm:text-xl tracking-tight text-neutral-900 dark:text-white group-hover:text-[#E1262D] transition-colors whitespace-nowrap shrink-0">
-            {siteSettings.siteName || 'BINDUZ'}
+            {siteSettings.siteName || 'iconpostbd'}
           </span>
         </a>
 

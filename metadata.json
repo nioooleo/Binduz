@@ -1,5 +1,5 @@
 {
-  "name": "iconpsotbd — Global Digital Newspaper & AI Editorial Platform",
+  "name": "iconpostbd — Global Digital Newspaper & AI Editorial Platform",
   "description": "Interactive global newspaper featuring live breaking news, 3D newsroom studio.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

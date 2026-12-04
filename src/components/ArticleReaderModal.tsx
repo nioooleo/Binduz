@@ -21,6 +21,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
 import { CommentItem, LanguageCode } from '../types/newspaper';
+import { AdSlotUnit } from './AdSlotUnit';
 import {
   claimAudioFocus,
   fetchServerTtsAudioUrl,
@@ -120,7 +121,7 @@ export function ArticleReaderModal() {
     fetchArticleComments(activeArticle.id).then(setComments).catch(() => setComments([]));
 
     // Respect per-article noIndex directive dynamically
-    const robotsMetaId = 'binduz-article-robots';
+    const robotsMetaId = 'iconpostbd-article-robots';
     let robotsEl = document.getElementById(robotsMetaId) as HTMLMetaElement | null;
     if (activeArticle.noIndex) {
       if (!robotsEl) {
@@ -135,7 +136,7 @@ export function ArticleReaderModal() {
     }
 
     // Inject NewsArticle / ReportageNewsArticle / AnalysisNewsArticle JSON-LD for Google News & LLM crawlers
-    const scriptId = 'binduz-article-jsonld';
+    const scriptId = 'iconpostbd-article-jsonld';
     let scriptEl = document.getElementById(scriptId) as HTMLScriptElement | null;
     if (!scriptEl) {
       scriptEl = document.createElement('script');
@@ -155,7 +156,7 @@ export function ArticleReaderModal() {
       author: [{ '@type': 'Person', name: activeArticle.authorName }],
       publisher: {
         '@type': 'NewsMediaOrganization',
-        name: siteSettings.siteName || 'Binduz Newspaper',
+        name: siteSettings.siteName || 'iconpostbd Newspaper',
       },
       mainEntityOfPage: activeArticle.canonicalUrl || `${baseUrl}/?article=${activeArticle.slug}`,
       articleSection: activeArticle.category,
@@ -715,6 +716,8 @@ export function ArticleReaderModal() {
               </p>
             ))}
           </div>
+
+          <AdSlotUnit placement="in_article" className="my-7" />
 
           {/* Topics, Tags & Canonical SEO Metadata */}
           {(activeArticle.topic ||

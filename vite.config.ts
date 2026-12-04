@@ -12,11 +12,21 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'favicon.ico',
+          'favicon-32x32.png',
+          'favicon-48x48.png',
+          'assets/aistudio/IMG-20261203-WA0008_d085417d.jpg',
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
         manifest: {
           id: '/',
-          name: 'Binduz Global Newspaper',
-          short_name: 'Binduz',
+          name: 'iconpostbd Global Newspaper',
+          short_name: 'iconpostbd',
           description: 'Interactive global digital newspaper with 3D studio, bureau map, and AI editorial search.',
           theme_color: '#E1262D',
           background_color: '#0F172A',
@@ -54,6 +64,7 @@ export default defineConfig(() => {
             /^\/sitemap\.xml$/,
             /^\/news-sitemap\.xml$/,
             /^\/robots\.txt$/,
+            /^\/ads\.txt$/,
             /^\/llms.*\.txt$/,
           ],
           runtimeCaching: [

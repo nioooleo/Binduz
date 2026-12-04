@@ -12,6 +12,7 @@ import { NewsroomDashboard } from './components/NewsroomDashboard';
 import { OfflineIndicator } from './components/PWAControls';
 import { ThreeDNewsGlobe } from './components/ThreeDNewsGlobe';
 import { UtilityRibbon } from './components/UtilityRibbon';
+import { AdsenseScriptLoader } from './components/AdSlotUnit';
 import { NewspaperProvider, useNewspaper } from './contexts/NewspaperContext';
 
 function ToastNotifications() {
@@ -75,7 +76,7 @@ function NewspaperShell() {
               Scheduled Maintenance Notice
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-neutral-900 dark:text-white">
-              {siteSettings.siteName || 'Binduz Press'} Desk Maintenance
+              {siteSettings.siteName || 'iconpostbd Press'} Desk Maintenance
             </h1>
             <p className="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
               {siteSettings.maintenanceMessage ||
@@ -129,6 +130,7 @@ export default function App() {
 
   return (
     <NewspaperProvider>
+      <AdsenseScriptLoader />
       {mapsQuotaExceeded && (
         <div
           role="alert"

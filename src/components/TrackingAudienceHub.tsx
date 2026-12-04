@@ -306,7 +306,7 @@ export function TrackingAudienceHub() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-tracking-report-${new Date().toISOString().slice(0, 10)}.${format}`;
+    a.download = `iconpostbd-tracking-report-${new Date().toISOString().slice(0, 10)}.${format}`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('Report Downloaded', `Exported tracking & audience report as ${format.toUpperCase()}.`);
@@ -1074,7 +1074,7 @@ export function SocialMediaHub() {
 
   const shareUrl = useMemo(() => {
     if (!selectedArticle) return '';
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://binduz.news';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://iconpostbd.news';
     const utmMap: Record<string, string> = {
       'X (Twitter)': 'twitter',
       Facebook: 'facebook',

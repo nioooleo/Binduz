@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Award,
   Bookmark,
+  Bot,
   Building2,
   Check,
   Edit3,
@@ -9,18 +10,22 @@ import {
   EyeOff,
   FileText,
   Flame,
+  Globe,
   Mail,
   MapPin,
   Megaphone,
   Pause,
   Play,
+  Rss,
   Sparkles,
   TrendingUp,
+  Trophy,
   Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
 import { ActiveView, Article, CategoryName, HomepageSection } from '../types/newspaper';
+import { AdSlotUnit } from './AdSlotUnit';
 import { HeroEditorial } from './HeroEditorial';
 import { GlobalNewspapersSection } from './GlobalNewspapersSection';
 import { LiveNewsSection } from './LiveNewsSection';
@@ -77,6 +82,7 @@ export function NewsGridSections() {
     activeBureauFilterId,
     setActiveBureauFilterId,
     managedCategories,
+    managedTopics,
     visualEditMode,
     permissions,
     siteSettings,
@@ -534,8 +540,8 @@ export function NewsGridSections() {
                   {liveNewsLoading ? 'Synchronizing live news dispatches...' : 'No dispatches in this desk yet.'}
                 </div>
               ) : (
-                <div className="binduz-marquee-container relative overflow-hidden rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-white/80 dark:bg-neutral-900/75 backdrop-blur-md py-4 px-2 shadow-sm">
-                  <div className={`binduz-marquee-track gap-4 ${marqueePaused ? 'is-paused' : ''}`}>
+                <div className="iconpostbd-marquee-container relative overflow-hidden rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-white/80 dark:bg-neutral-900/75 backdrop-blur-md py-4 px-2 shadow-sm">
+                  <div className={`iconpostbd-marquee-track gap-4 ${marqueePaused ? 'is-paused' : ''}`}>
                     {marqueeItems.map((item, idx) => (
                       <article
                         key={`latest-mq-${item.id}-${idx}`}
@@ -1666,16 +1672,258 @@ export function NewsGridSections() {
         );
       }
 
+      case 'sports_arena': {
+        const sportsItems = filterForSection(
+          sec,
+          (a) =>
+            a.category === 'Sports' ||
+            /cricket|tigers|football|icc|fifa|bpl|match|tournament|olympic/i.test(
+              `${a.title} ${a.topic || ''} ${(a.tags || []).join(' ')}`
+            )
+        );
+        if (sportsItems.length === 0) return null;
+        return (
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
+            {renderSectionEditBar(sec)}
+            <section id="section-sports-arena" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+                  <Trophy style={{ color: primaryColor }} className="w-5 h-5 shrink-0" />
+                  <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white whitespace-nowrap">
+                    {sec.title || 'Sports & Cricket Arena'}
+                  </h2>
+                  <span className="h-[2px] flex-1 bg-gradient-to-r from-[#0D47FF] via-[#0D47FF]/30 to-transparent" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTopic('All');
+                    setSelectedTag('All');
+                    setSelectedCategory('Sports');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#E1262D] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  <span>All Sports Dispatches</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className={`grid ${sectionGridColsClass(sec, 3)} gap-5`}>
+                {sportsItems.map((item, idx) => (
+                  <article
+                    key={`sp-${item.id}-${idx}`}
+                    className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md overflow-hidden flex flex-col group"
+                  >
+                    {sec.showImages !== false && (
+                      <button
+                        type="button"
+                        onClick={() => openArticle(item)}
+                        className="cursor-pointer overflow-hidden"
+                      >
+                        <img
+                          src={item.imageUrl || FALLBACK_CARD_IMG}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          onError={handleCardImgError}
+                          className="w-full h-40 object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </button>
+                    )}
+                    <div className="p-4 flex-1 flex flex-col">
+                      <div className="text-[10px] font-mono uppercase text-[#0D47FF] dark:text-sky-400 font-bold">
+                        {item.category}
+                        {sec.showDate !== false ? ` · ${item.displayDate}` : ''}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openArticle(item)}
+                        className="text-left mt-1.5 cursor-pointer"
+                      >
+                        <h3 className="font-display text-base font-bold text-neutral-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#E1262D]">
+                          {item.title}
+                        </h3>
+                      </button>
+                      {sec.showExcerpt !== false && (
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1.5 line-clamp-2 flex-1">
+                          {item.excerpt}
+                        </p>
+                      )}
+                      <div className="mt-3 pt-2.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-[11px] text-neutral-500">
+                        <span>{item.sourceName || item.authorName}</span>
+                        <button
+                          type="button"
+                          onClick={() => void toggleBookmark(item)}
+                          aria-label="Bookmark sports story"
+                          className="hover:text-[#E1262D] cursor-pointer"
+                        >
+                          <Bookmark
+                            className={`w-3.5 h-3.5 ${
+                              isBookmarked(item.id) ? 'fill-[#E1262D] text-[#E1262D]' : ''
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          </div>
+        );
+      }
+
+      case 'famous_topics_hub': {
+        const visibleTopics = managedTopics.filter((tp) => tp.visible !== false);
+        if (visibleTopics.length === 0) return null;
+        return (
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
+            {renderSectionEditBar(sec)}
+            <section id="section-famous-topics" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+              <div className="flex items-center gap-3">
+                <Flame style={{ color: primaryColor }} className="w-5 h-5 shrink-0" />
+                <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white whitespace-nowrap">
+                  {sec.title || 'Featured Coverage Dossiers'}
+                </h2>
+                <span className="h-[2px] flex-1 bg-gradient-to-r from-[#E1262D] via-[#E1262D]/30 to-transparent" />
+              </div>
+              <div className={`grid ${sectionGridColsClass(sec, 4)} gap-4`}>
+                {visibleTopics.slice(0, sec.itemCount || 8).map((tp) => {
+                  const matchCount = publishedArticles.filter(
+                    (a) =>
+                      (a.topic || '').toLowerCase() === tp.name.toLowerCase() ||
+                      a.title.toLowerCase().includes(tp.name.toLowerCase()) ||
+                      (a.tags || []).some((tg) => tg.toLowerCase() === tp.name.toLowerCase())
+                  ).length;
+                  return (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('All');
+                        setSelectedTag('All');
+                        setSelectedTopic(tp.name);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="text-left p-4 rounded-md bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] transition-colors cursor-pointer group flex flex-col justify-between gap-2"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase">
+                          <span style={{ color: primaryColor }} className="font-bold">
+                            {tp.isTrending ? 'Trending Dossier' : 'Special Desk'}
+                          </span>
+                          <span className="text-neutral-400 tabular-nums">{matchCount} stories</span>
+                        </div>
+                        <h3 className="font-display text-base font-bold text-neutral-900 dark:text-white mt-1.5 group-hover:text-[#E1262D]">
+                          {tp.name}
+                        </h3>
+                        {tp.description && (
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">
+                            {tp.description}
+                          </p>
+                        )}
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0D47FF] dark:text-sky-400">
+                        <span>Explore Desk</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        );
+      }
+
+      case 'crawler_endpoints': {
+        const endpoints = [
+          { href: '/rss.xml', title: 'RSS 2.0 News Wire', desc: 'Standard syndication feed for readers and aggregators', icon: Rss },
+          { href: '/news-sitemap.xml', title: 'Google News Sitemap', desc: '48-hour breaking index with NewsArticle metadata', icon: Globe },
+          { href: '/sitemap.xml', title: 'Complete XML Sitemap', desc: 'All published dispatches and broadsheet pages', icon: FileText },
+          { href: '/llms.txt', title: 'LLM Citation Index', desc: 'Structured newsroom guide for AI answer engines', icon: Bot },
+          { href: '/llms-full.txt', title: 'Full Markdown Corpus', desc: 'Complete machine-readable story summaries and links', icon: Sparkles },
+          { href: '/ads.txt', title: 'Authorized Sellers', desc: 'IAB verified AdSense & partner publisher records', icon: Building2 },
+        ];
+        return (
+          <div key={sec.id} className={sectionPaddingClass(sec)}>
+            {renderSectionEditBar(sec)}
+            <section id="section-crawler-endpoints" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <Bot style={{ color: primaryColor }} className="w-5 h-5 shrink-0" />
+                <h2 className="font-display text-2xl font-bold text-neutral-900 dark:text-white whitespace-nowrap">
+                  {sec.title || 'Open Syndication & Search Endpoints'}
+                </h2>
+                <span className="h-[2px] flex-1 bg-gradient-to-r from-[#0D47FF] via-[#0D47FF]/30 to-transparent" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {endpoints.map((ep) => {
+                  const Icon = ep.icon;
+                  return (
+                    <a
+                      key={ep.href}
+                      href={ep.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="p-4 rounded-md bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 hover:border-[#E1262D] transition-colors flex items-start justify-between gap-3 group"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#0D47FF] dark:text-sky-400">
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{ep.href}</span>
+                        </div>
+                        <div className="font-display text-sm font-bold text-neutral-900 dark:text-white group-hover:text-[#E1262D]">
+                          {ep.title}
+                        </div>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">{ep.desc}</p>
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-neutral-400 shrink-0 mt-1" />
+                    </a>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        );
+      }
+
       default:
         return null;
     }
   };
 
+  const orderedSections = useMemo(
+    () => [...homepageSections].sort((a, b) => a.orderIndex - b.orderIndex),
+    [homepageSections]
+  );
+
+  const firstVisibleIdx = orderedSections.findIndex((s) => s.visible);
+  const leaderboardAnchorId =
+    orderedSections[Math.min(firstVisibleIdx + 1, Math.max(0, orderedSections.length - 1))]?.id ||
+    orderedSections[0]?.id;
+  const visibleOrdered = orderedSections.filter((s) => s.visible);
+  const inFeedAnchorId =
+    visibleOrdered[Math.min(4, Math.max(0, visibleOrdered.length - 1))]?.id || null;
+
   return (
     <div className="space-y-12 pb-8">
-      {[...homepageSections]
-        .sort((a, b) => a.orderIndex - b.orderIndex)
-        .map((sec) => renderSection(sec))}
+      {orderedSections.map((sec) => {
+        const rendered = renderSection(sec);
+        if (!rendered) return null;
+        return (
+          <React.Fragment key={sec.id}>
+            {rendered}
+            {sec.id === leaderboardAnchorId && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6">
+                <AdSlotUnit placement="leaderboard" />
+              </div>
+            )}
+            {sec.id === inFeedAnchorId && sec.id !== leaderboardAnchorId && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6">
+                <AdSlotUnit placement="in_feed" />
+              </div>
+            )}
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 }

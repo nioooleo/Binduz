@@ -91,6 +91,7 @@ import { AdminProfilePanel } from './AdminProfilePanel';
 import { AiSeoGeoStudio } from './AiSeoGeoStudio';
 import { AnalyticsChartsDashboard } from './AnalyticsChartsDashboard';
 import { DashboardOverview } from './DashboardOverview';
+import { MonetizationSettingsPanel } from './MonetizationSettingsPanel';
 import { PageBuilderModal } from './PageBuilderModal';
 import { SystemControlsPanel } from './SystemControlsPanel';
 import { SocialMediaHub, TrackingAudienceHub } from './TrackingAudienceHub';
@@ -866,7 +867,7 @@ export function NewsroomDashboard() {
           <div className="p-4 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs flex items-center gap-2 text-amber-900 dark:text-amber-200">
             <Lock className="w-4 h-4 shrink-0 text-[#E1262D]" />
             <span>
-              The Binduz Admin &amp; Staff Dashboard is restricted to authenticated editorial staff and administrators. Sign in below to continue.
+              The iconpostbd Admin &amp; Staff Dashboard is restricted to authenticated editorial staff and administrators. Sign in below to continue.
             </span>
           </div>
         </div>
@@ -1275,7 +1276,7 @@ export function NewsroomDashboard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `iconpostbd-campaigns-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('Campaign Report Exported', `${campaigns.length} campaigns downloaded as CSV.`);
@@ -1375,7 +1376,7 @@ export function NewsroomDashboard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-cms-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `iconpostbd-cms-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('CMS Backup Downloaded', 'Full database JSON snapshot exported.');
@@ -1389,7 +1390,7 @@ export function NewsroomDashboard() {
       try {
         const parsed = JSON.parse(String(reader.result));
         if (!parsed || typeof parsed !== 'object') {
-          pushToast('Invalid File', 'Backup must be a valid Binduz JSON export.');
+          pushToast('Invalid File', 'Backup must be a valid iconpostbd JSON export.');
           return;
         }
         await restoreCmsBackup(parsed as Record<string, unknown>);
@@ -1416,7 +1417,7 @@ export function NewsroomDashboard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `iconpostbd-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1467,7 +1468,7 @@ export function NewsroomDashboard() {
   const sidebarGroups: SidebarGroup[] = ['Dashboard', 'Editorial', 'Design & Growth', 'Community & Admin'];
 
   const renderSidebarLinks = (onSelect?: () => void) => (
-    <nav className="flex-1 overflow-y-auto px-3.5 py-4 space-y-5" aria-label="Binduz CMS Navigation">
+    <nav className="flex-1 overflow-y-auto px-3.5 py-4 space-y-5" aria-label="iconpostbd CMS Navigation">
       {sidebarGroups.map((group) => {
         const items = availableTabs.filter((t) => t.group === group);
         if (items.length === 0) return null;
@@ -1556,7 +1557,7 @@ export function NewsroomDashboard() {
             )}
             <div className="min-w-0">
               <div className="font-bold text-base tracking-tight text-slate-900 dark:text-white truncate">
-                {siteSettings.siteName || 'Binduz'}
+                {siteSettings.siteName || 'iconpostbd'}
               </div>
               <div className="text-[11px] text-slate-400 truncate">
                 {siteSettings.primaryDomain
@@ -1636,7 +1637,7 @@ export function NewsroomDashboard() {
                     </div>
                   )}
                   <div className="font-bold text-sm text-slate-900 dark:text-white">
-                    {siteSettings.siteName || 'Binduz'} CMS
+                    {siteSettings.siteName || 'iconpostbd'} CMS
                   </div>
                 </div>
                 <button
@@ -1681,7 +1682,7 @@ export function NewsroomDashboard() {
                   {activeTabMeta?.label || 'Dashboard'}
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-neutral-400 truncate mt-0.5">
-                  Welcome to {siteSettings.siteName || 'Binduz'} Editorial CMS · {effectiveRole}
+                  Welcome to {siteSettings.siteName || 'iconpostbd'} Editorial CMS · {effectiveRole}
                 </p>
               </div>
             </div>
@@ -2932,7 +2933,7 @@ export function NewsroomDashboard() {
                       {/* Live SERP Preview */}
                       <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 space-y-1">
                         <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 truncate">
-                          https://binduz.news/article/{editingArticle.slug || 'auto-generated-slug'}
+                          https://iconpostbd.news/article/{editingArticle.slug || 'auto-generated-slug'}
                         </div>
                         <div className="text-sm font-semibold text-blue-700 dark:text-blue-400 truncate">
                           {editingArticle.seoTitle?.trim() || editingArticle.title || 'Article SEO Title'}
@@ -3046,7 +3047,7 @@ export function NewsroomDashboard() {
                             onChange={(e) =>
                               setEditingArticle({ ...editingArticle, canonicalUrl: e.target.value })
                             }
-                            placeholder="https://binduz.news/article/..."
+                            placeholder="https://iconpostbd.news/article/..."
                             className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-mono"
                           />
                         </div>
@@ -4597,7 +4598,7 @@ export function NewsroomDashboard() {
                                 className="w-full h-full flex items-center justify-center text-white font-display font-black text-base"
                                 style={{ backgroundColor: localSettings.primaryColor || '#E1262D' }}
                               >
-                                {localSettings.brandMarkText || 'B'}
+                                {localSettings.brandMarkText || 'i'}
                               </span>
                             )}
                           </div>
@@ -4607,7 +4608,7 @@ export function NewsroomDashboard() {
                             onChange={(e) =>
                               setLocalSettings({ ...localSettings, siteIconUrl: e.target.value })
                             }
-                            placeholder="/icon.svg or https://..."
+                            placeholder="/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg or https://..."
                             className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
                           />
                         </div>
@@ -4628,8 +4629,9 @@ export function NewsroomDashboard() {
                             <button
                               type="button"
                               onClick={() => {
-                                setLocalSettings({ ...localSettings, siteIconUrl: '' });
-                                void saveSiteSettings({ siteIconUrl: '' });
+                                const defaultLogo = '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
+                                setLocalSettings({ ...localSettings, siteIconUrl: defaultLogo });
+                                void saveSiteSettings({ siteIconUrl: defaultLogo });
                               }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
@@ -4641,12 +4643,16 @@ export function NewsroomDashboard() {
 
                       <div className="space-y-1.5">
                         <label className="block font-semibold text-slate-900 dark:text-white">
-                          Browser Tab Favicon (.ico / .png)
+                          Browser Tab Favicon (.ico / .png / .jpg)
                         </label>
                         <div className="flex items-center gap-2">
                           <div className="w-10 h-10 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 flex items-center justify-center overflow-hidden shrink-0">
                             <img
-                              src={localSettings.faviconUrl || localSettings.siteIconUrl || '/icon.svg'}
+                              src={
+                                localSettings.faviconUrl ||
+                                localSettings.siteIconUrl ||
+                                '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg'
+                              }
                               alt="Favicon preview"
                               className="w-6 h-6 object-contain"
                             />
@@ -4657,7 +4663,7 @@ export function NewsroomDashboard() {
                             onChange={(e) =>
                               setLocalSettings({ ...localSettings, faviconUrl: e.target.value })
                             }
-                            placeholder="/icon.svg or /uploads/..."
+                            placeholder="/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg or /uploads/..."
                             className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
                           />
                         </div>
@@ -4669,7 +4675,7 @@ export function NewsroomDashboard() {
                             </span>
                             <input
                               type="file"
-                              accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/webp,image/gif"
+                              accept="image/png,image/jpeg,image/x-icon,image/vnd.microsoft.icon,image/webp,image/gif"
                               className="hidden"
                               onChange={(e) => void handleBrandAssetUpload(e, 'favicon')}
                             />
@@ -4678,8 +4684,9 @@ export function NewsroomDashboard() {
                             <button
                               type="button"
                               onClick={() => {
-                                setLocalSettings({ ...localSettings, faviconUrl: '' });
-                                void saveSiteSettings({ faviconUrl: '' });
+                                const defaultFavicon = '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
+                                setLocalSettings({ ...localSettings, faviconUrl: defaultFavicon });
+                                void saveSiteSettings({ faviconUrl: defaultFavicon });
                               }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
@@ -4694,12 +4701,16 @@ export function NewsroomDashboard() {
                     <div className="rounded-lg border border-[#E8ECF4] dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2.5 space-y-1.5">
                       <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-neutral-100 dark:bg-neutral-800 max-w-xs">
                         <img
-                          src={localSettings.faviconUrl || localSettings.siteIconUrl || '/icon.svg'}
+                          src={
+                            localSettings.faviconUrl ||
+                            localSettings.siteIconUrl ||
+                            '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg'
+                          }
                           alt=""
                           className="w-3.5 h-3.5 object-contain shrink-0"
                         />
                         <span className="truncate font-semibold text-[11px] text-slate-800 dark:text-neutral-200">
-                          {localSettings.siteName || 'BINDUZ'} — {localSettings.tagline || 'Edition'}
+                          {localSettings.siteName || 'iconpostbd'} — {localSettings.tagline || 'Edition'}
                         </span>
                       </div>
                       <div className="px-2.5 py-1 rounded bg-neutral-50 dark:bg-neutral-950 font-mono text-[10px] text-slate-500 truncate">
@@ -4947,12 +4958,12 @@ export function NewsroomDashboard() {
                             className="w-7 h-7 rounded text-white font-display font-black flex items-center justify-center text-sm"
                             style={{ backgroundColor: localSettings.primaryColor || '#E1262D' }}
                           >
-                            {localSettings.brandMarkText || 'B'}
+                            {localSettings.brandMarkText || 'i'}
                           </span>
                         )}
                         <div>
                           <div className="font-display font-bold text-sm leading-tight">
-                            {localSettings.siteName || 'BINDUZ'}
+                            {localSettings.siteName || 'iconpostbd'}
                           </div>
                           {localSettings.headerVariant !== 'compact' && (
                             <div className="text-[10px] text-neutral-500">
@@ -4975,7 +4986,7 @@ export function NewsroomDashboard() {
                       style={{ backgroundColor: localSettings.footerBgColor || '#0B0F17' }}
                     >
                       <span className="truncate opacity-80">
-                        {localSettings.footerCopyright || '© Binduz Media'}
+                        {localSettings.footerCopyright || '© iconpostbd Media'}
                       </span>
                       <span className="font-mono opacity-75">
                         {localSettings.showFooterNewsletter !== false ? 'Newsletter ON' : 'Newsletter OFF'}
@@ -5363,7 +5374,9 @@ export function NewsroomDashboard() {
 
           {/* TAB: MARKETING CAMPAIGNS & BRAND PROMOTIONS */}
           {activeTab === 'ads' && permissions.canManageAds && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+            <div className="space-y-6">
+              <MonetizationSettingsPanel />
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
               <form
                 onSubmit={handleAddCampaign}
                 className="lg:col-span-4 bg-white dark:bg-[#111622] border border-[#ECEFF5] dark:border-neutral-800 rounded-2xl shadow-[0_6px_24px_rgba(15,23,42,0.03)] p-5 space-y-3"
@@ -5409,7 +5422,7 @@ export function NewsroomDashboard() {
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
-                    placeholder="Offer Code (e.g. BINDUZ20)"
+                    placeholder="Offer Code (e.g. ICONPOST20)"
                     value={campOfferCode}
                     onChange={(e) => setCampOfferCode(e.target.value)}
                     className="w-full min-h-[38px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-mono"
@@ -5607,6 +5620,7 @@ export function NewsroomDashboard() {
                     </tbody>
                   </table>
                 </div>
+              </div>
               </div>
             </div>
           )}
@@ -7088,7 +7102,7 @@ export function NewsroomDashboard() {
                               const url = URL.createObjectURL(blob);
                               const a = document.createElement('a');
                               a.href = url;
-                              a.download = `binduz-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+                              a.download = `iconpostbd-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
                               a.click();
                               URL.revokeObjectURL(url);
                               pushToast('Audit CSV Exported', `${filteredAuditLogs.length} audit entries downloaded.`);

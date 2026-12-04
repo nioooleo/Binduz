@@ -29,7 +29,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('Binduz ErrorBoundary caught:', error, info);
+    console.error('iconpostbd ErrorBoundary caught:', error, info);
   }
 
   override render() {

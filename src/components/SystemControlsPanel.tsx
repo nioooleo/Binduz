@@ -424,7 +424,7 @@ export function SystemControlsPanel() {
                     setWebhookStatus(null);
                     setLocalOpts({ ...localOpts, webhookUrl: e.target.value });
                   }}
-                  placeholder="https://webhooks.binduz.news/editorial-events"
+                  placeholder="https://webhooks.iconpostbd.news/editorial-events"
                   className="flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-mono"
                 />
                 <button
@@ -847,7 +847,7 @@ export function SystemControlsPanel() {
                 type="text"
                 value={corsOriginsInput}
                 onChange={(e) => setCorsOriginsInput(e.target.value)}
-                placeholder="https://syndication.binduz.news, https://reader.binduz.news"
+                placeholder="https://syndication.iconpostbd.news, https://reader.iconpostbd.news"
                 className="w-full min-h-[38px] px-3 py-2 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
               />
             </div>

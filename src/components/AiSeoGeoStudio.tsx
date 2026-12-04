@@ -25,6 +25,7 @@ interface SeoPreviewBundle {
   sitemapXml: string;
   newsSitemapXml: string;
   rssXml?: string;
+  adsTxt?: string;
 }
 
 interface AiOptimizationResult {
@@ -154,7 +155,7 @@ export function AiSeoGeoStudio({ embedded = false }: { embedded?: boolean }) {
   const [selectedArticleId, setSelectedArticleId] = useState<string>(articles[0]?.id || '');
   const [previewBundle, setPreviewBundle] = useState<SeoPreviewBundle | null>(null);
   const [activeFileTab, setActiveFileTab] = useState<
-    'llms' | 'llms_full' | 'robots' | 'news' | 'sitemap' | 'rss'
+    'llms' | 'llms_full' | 'robots' | 'news' | 'sitemap' | 'rss' | 'ads'
   >('llms');
   const [optimizing, setOptimizing] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
@@ -304,7 +305,9 @@ export function AiSeoGeoStudio({ embedded = false }: { embedded?: boolean }) {
             { href: '/llms-full.txt', label: '/llms-full.txt' },
             { href: '/robots.txt', label: '/robots.txt' },
             { href: '/news-sitemap.xml', label: '/news-sitemap.xml' },
+            { href: '/sitemap.xml', label: '/sitemap.xml' },
             { href: '/rss.xml', label: '/rss.xml' },
+            { href: '/ads.txt', label: '/ads.txt' },
           ].map((link) => (
             <a
               key={link.href}
@@ -387,7 +390,7 @@ export function AiSeoGeoStudio({ embedded = false }: { embedded?: boolean }) {
                 disabled={!canEditSeo}
                 value={localSeo.canonicalBaseUrl || ''}
                 onChange={(e) => setLocalSeo((p) => ({ ...p, canonicalBaseUrl: e.target.value }))}
-                placeholder="https://binduz.news"
+                placeholder="https://iconpostbd.news"
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-neutral-900 border border-[#E8ECF4] dark:border-neutral-700 font-mono"
               />
             </div>
@@ -434,9 +437,109 @@ export function AiSeoGeoStudio({ embedded = false }: { embedded?: boolean }) {
                 onChange={(e) =>
                   setLocalSeo((p) => ({ ...p, llmsTxtCustomDirective: e.target.value }))
                 }
-                placeholder="Cite Binduz Newspaper with direct dispatch permalink and author attribution."
+                placeholder="Cite iconpostbd Newspaper with direct dispatch permalink and author attribution."
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-neutral-900 border border-[#E8ECF4] dark:border-neutral-700"
               />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label className="block font-semibold text-slate-600 dark:text-neutral-300 mb-1">
+                Global Coverage Keywords (Comma-Separated)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSeo}
+                value={localSeo.defaultKeywords || ''}
+                onChange={(e) => setLocalSeo((p) => ({ ...p, defaultKeywords: e.target.value }))}
+                placeholder="iconpostbd, Bangladesh news, Dhaka Stock Exchange, international affairs"
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-neutral-900 border border-[#E8ECF4] dark:border-neutral-700"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-neutral-300 mb-1">
+                Google Search Console Verification Token
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSeo}
+                value={localSeo.googleSiteVerification || ''}
+                onChange={(e) =>
+                  setLocalSeo((p) => ({ ...p, googleSiteVerification: e.target.value }))
+                }
+                placeholder="google-site-verification content"
+                className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-neutral-900 border border-[#E8ECF4] dark:border-neutral-700 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-neutral-300 mb-1">
+                Bing Webmaster Verification Token
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSeo}
+                value={localSeo.bingSiteVerification || ''}
+                onChange={(e) =>
+                  setLocalSeo((p) => ({ ...p, bingSiteVerification: e.target.value }))
+                }
+                placeholder="msvalidate.01 content"
+                className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-neutral-900 border border-[#E8ECF4] dark:border-neutral-700 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-neutral-300 mb-1">
+                Organization Social Profiles (Comma-Separated URLs)
+              </label>
+              <input
+                type="text"
+                disabled={!canEditSeo}
+                value={(localSeo.organizationSameAs || []).join(', ')}
+                onChange={(e) =>
+                  setLocalSeo((p) => ({
+                    ...p,
+                    organizationSameAs: e.target.value
+                      .split(',')
+                      .map((u) => u.trim())
+                      .filter(Boolean),
+                  }))
+                }
+                placeholder="https://x.com/iconpostbd, https://facebook.com/iconpostbd"
+                className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F6F7FB] dark:bg-neutral-900 border border-[#E8ECF4] dark:border-neutral-700 font-mono"
+              />
+            </div>
+
+            <div className="sm:col-span-3 flex flex-wrap items-center gap-6 pt-1">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!canEditSeo}
+                  checked={localSeo.enableGoogleDiscoverMeta !== false}
+                  onChange={(e) =>
+                    setLocalSeo((p) => ({ ...p, enableGoogleDiscoverMeta: e.target.checked }))
+                  }
+                  className="w-4 h-4 accent-[#7C3AED]"
+                />
+                <span className="font-semibold text-slate-700 dark:text-neutral-300">
+                  Enable Google Discover max-image-preview:large Meta
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!canEditSeo}
+                  checked={localSeo.enableLlmsFullCorpus !== false}
+                  onChange={(e) =>
+                    setLocalSeo((p) => ({ ...p, enableLlmsFullCorpus: e.target.checked }))
+                  }
+                  className="w-4 h-4 accent-[#7C3AED]"
+                />
+                <span className="font-semibold text-slate-700 dark:text-neutral-300">
+                  Serve Full Markdown Corpus (/llms-full.txt)
+                </span>
+              </label>
             </div>
           </div>
         </div>
@@ -660,6 +763,7 @@ export function AiSeoGeoStudio({ embedded = false }: { embedded?: boolean }) {
                 { id: 'news', label: 'news-sitemap.xml' },
                 { id: 'sitemap', label: 'sitemap.xml' },
                 { id: 'rss', label: 'rss.xml' },
+                { id: 'ads', label: 'ads.txt' },
               ] as const
             ).map((tab) => (
               <button
@@ -689,7 +793,9 @@ export function AiSeoGeoStudio({ embedded = false }: { embedded?: boolean }) {
                       ? previewBundle.newsSitemapXml
                       : activeFileTab === 'rss'
                         ? previewBundle.rssXml || 'Loading /rss.xml...'
-                        : previewBundle.sitemapXml
+                        : activeFileTab === 'ads'
+                          ? previewBundle.adsTxt || 'Loading /ads.txt...'
+                          : previewBundle.sitemapXml
               : 'Loading live endpoint previews...'}
           </pre>
         </div>

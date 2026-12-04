@@ -114,7 +114,7 @@ export function BureauWorldMap() {
           </h2>
         </div>
         <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-md">
-          Inspect active Binduz international bureaus, real-time Open-Meteo local weather, and dispatch filings across Europe, North America, and Asia-Pacific.
+          Inspect active iconpostbd international bureaus, real-time Open-Meteo local weather, and dispatch filings across Europe, North America, and Asia-Pacific.
         </p>
       </div>
 

@@ -836,7 +836,7 @@ export function AudioNewsSection({ section, editBar }: SectionProps) {
                         animationDelay: `${i * 110}ms`,
                         backgroundColor: isPlaying ? primaryColor : 'rgba(255,255,255,0.25)',
                       }}
-                      className={`w-1 rounded-full ${isPlaying ? 'binduz-eq-bar' : ''}`}
+                      className={`w-1 rounded-full ${isPlaying ? 'iconpostbd-eq-bar' : ''}`}
                     />
                   ))}
                 </div>

@@ -276,7 +276,7 @@ export function AnalyticsChartsDashboard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-analytics-${range}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `iconpostbd-analytics-${range}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('Analytics CSV Exported', `Downloaded ${dailySeries.length}-day telemetry dataset.`);
@@ -297,7 +297,7 @@ export function AnalyticsChartsDashboard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `binduz-analytics-${range}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `iconpostbd-analytics-${range}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('Analytics JSON Exported', 'Full analytics breakdown downloaded.');
@@ -1106,7 +1106,7 @@ export function AnalyticsChartsDashboard() {
                 const url = URL.createObjectURL(blob);
                 const el = document.createElement('a');
                 el.href = url;
-                el.download = `binduz-desk-report-${reportDesk.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+                el.download = `iconpostbd-desk-report-${reportDesk.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
                 el.click();
                 URL.revokeObjectURL(url);
                 pushToast('Desk Report Exported', `Downloaded CSV report for ${reportDesk}.`);

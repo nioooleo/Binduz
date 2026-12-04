@@ -25,7 +25,7 @@ const firebaseConfig: { projectId?: string } = (() => {
 })();
 
 function resolveWritableDataDir(): string {
-  const candidates = [__dirname, path.join(os.tmpdir(), 'binduz-cms-data')];
+  const candidates = [__dirname, path.join(os.tmpdir(), 'iconpostbd-cms-data')];
   for (const dir of candidates) {
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -44,10 +44,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = resolveWritableDataDir();
 const app = express();
 app.set('trust proxy', 1);
-const ADMIN_SECRET_FILE = path.resolve(DATA_DIR, '.binduz-admin-secret.json');
-const CMS_STORE_FILE = path.resolve(DATA_DIR, '.binduz-cms-store.json');
-const API_VAULT_FILE = path.resolve(DATA_DIR, '.binduz-api-keys.json');
-const UPLOAD_DIR = path.resolve(DATA_DIR, '.binduz-uploads');
+const ADMIN_SECRET_FILE = path.resolve(DATA_DIR, '.iconpostbd-admin-secret.json');
+const CMS_STORE_FILE = path.resolve(DATA_DIR, '.iconpostbd-cms-store.json');
+const API_VAULT_FILE = path.resolve(DATA_DIR, '.iconpostbd-api-keys.json');
+const UPLOAD_DIR = path.resolve(DATA_DIR, '.iconpostbd-uploads');
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
@@ -155,7 +155,7 @@ function resolveSessionSigningSecret(): string {
       )
       .digest('hex');
   }
-  const secretFile = path.resolve(DATA_DIR, '.binduz-session-secret');
+  const secretFile = path.resolve(DATA_DIR, '.iconpostbd-session-secret');
   try {
     if (fs.existsSync(secretFile)) {
       const saved = fs.readFileSync(secretFile, 'utf8').trim();
@@ -1125,6 +1125,183 @@ function sanitizePageInput(raw: Record<string, unknown>): Record<string, unknown
   };
 }
 
+function sanitizeStrictHttpsUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 600);
+  if (!trimmed) return '';
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'https:' ? u.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeAdsTxtLine(raw: unknown): string {
+  const clean = sanitizePlainText(raw, 240);
+  if (!clean || clean.startsWith('#')) return clean;
+  // Standard IAB ads.txt line: domain, publisher_id, DIRECT|RESELLER[, cert_id]
+  if (/^[a-zA-Z0-9.-]+\s*,\s*[a-zA-Z0-9_.-]+\s*,\s*(DIRECT|RESELLER)(\s*,\s*[a-zA-Z0-9_.-]+)?$/i.test(clean)) {
+    return clean;
+  }
+  return '';
+}
+
+function sanitizeSeoSettingsInput(
+  rawSeo: unknown,
+  fallbackSeo: unknown,
+  resolvedDomain: string
+): Record<string, unknown> {
+  const existing = (fallbackSeo && typeof fallbackSeo === 'object' ? fallbackSeo : {}) as Record<string, unknown>;
+  const incoming = (rawSeo && typeof rawSeo === 'object' ? rawSeo : existing) as Record<string, unknown>;
+  const defaultKeywords = sanitizePlainText(
+    Array.isArray(incoming.defaultKeywords)
+      ? incoming.defaultKeywords.join(', ')
+      : incoming.defaultKeywords ?? existing.defaultKeywords ?? '',
+    400
+  );
+  const organizationSameAs = Array.isArray(incoming.organizationSameAs)
+    ? incoming.organizationSameAs.map((u) => sanitizeStrictHttpsUrl(u)).filter(Boolean).slice(0, 10)
+    : Array.isArray(existing.organizationSameAs)
+      ? existing.organizationSameAs
+      : [];
+  const googleSiteVerification = sanitizePlainText(
+    incoming.googleSiteVerification ?? existing.googleSiteVerification ?? '',
+    120
+  ).replace(/[^a-zA-Z0-9._=-]/g, '');
+  const bingSiteVerification = sanitizePlainText(
+    incoming.bingSiteVerification ?? existing.bingSiteVerification ?? '',
+    120
+  ).replace(/[^a-zA-Z0-9._=-]/g, '');
+
+  return {
+    ...existing,
+    ...incoming,
+    canonicalBaseUrl: resolvedDomain,
+    socialDefaultOgImage: incoming.socialDefaultOgImage
+      ? sanitizeClientMediaUrl(incoming.socialDefaultOgImage)
+      : '',
+    llmsTxtCustomDirective: sanitizePlainText(
+      incoming.llmsTxtCustomDirective ?? existing.llmsTxtCustomDirective ?? '',
+      400
+    ),
+    defaultKeywords,
+    organizationSameAs,
+    googleSiteVerification,
+    bingSiteVerification,
+    enableGoogleDiscoverMeta:
+      typeof incoming.enableGoogleDiscoverMeta === 'boolean'
+        ? incoming.enableGoogleDiscoverMeta
+        : existing.enableGoogleDiscoverMeta !== false,
+    enableLlmsFullCorpus:
+      typeof incoming.enableLlmsFullCorpus === 'boolean'
+        ? incoming.enableLlmsFullCorpus
+        : existing.enableLlmsFullCorpus !== false,
+  };
+}
+
+function sanitizeMonetizationSettings(rawMon: unknown, fallbackMon: unknown): Record<string, unknown> {
+  const existing = (fallbackMon && typeof fallbackMon === 'object' ? fallbackMon : {}) as Record<string, unknown>;
+  const incoming = (rawMon && typeof rawMon === 'object' ? rawMon : existing) as Record<string, unknown>;
+  const rawAdsense = (incoming.adsense && typeof incoming.adsense === 'object'
+    ? incoming.adsense
+    : (existing.adsense && typeof existing.adsense === 'object' ? existing.adsense : {})) as Record<string, unknown>;
+
+  const rawPub = String(rawAdsense.publisherId ?? '').trim();
+  const safePub = /^ca-pub-\d{10,20}$/.test(rawPub) ? rawPub : '';
+  const cleanSlot = (val: unknown) => {
+    const s = String(val ?? '').trim();
+    return /^\d{6,20}$/.test(s) ? s : '';
+  };
+
+  const allowedPlatforms = new Set([
+    'Amazon Associates',
+    'Daraz Affiliate',
+    'Impact',
+    'PartnerStack',
+    'Direct Partner',
+    'Reader Support',
+  ]);
+  const rawOffers = Array.isArray(incoming.affiliateOffers)
+    ? incoming.affiliateOffers
+    : Array.isArray(existing.affiliateOffers)
+      ? existing.affiliateOffers
+      : [];
+
+  const affiliateOffers = rawOffers
+    .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+    .slice(0, 12)
+    .map((o, idx) => {
+      const safeUrl = sanitizeStrictHttpsUrl(o.targetUrl);
+      return {
+        id: sanitizePlainText(o.id || `aff-${idx + 1}`, 64) || `aff-${idx + 1}`,
+        platform: allowedPlatforms.has(String(o.platform)) ? String(o.platform) : 'Direct Partner',
+        badge: sanitizePlainText(o.badge, 40),
+        title: sanitizePlainText(o.title, 120),
+        description: sanitizePlainText(o.description, 260),
+        ctaLabel: sanitizePlainText(o.ctaLabel || 'Explore Offer', 48) || 'Explore Offer',
+        targetUrl: safeUrl,
+        couponCode: sanitizePlainText(o.couponCode, 40),
+        active: Boolean(o.active && safeUrl),
+      };
+    })
+    .filter((o) => o.title.length > 0);
+
+  const rawAdsTxt =
+    typeof incoming.adsTxtLines === 'string'
+      ? incoming.adsTxtLines.split('\n')
+      : Array.isArray(incoming.adsTxtLines)
+        ? incoming.adsTxtLines
+        : typeof existing.adsTxtLines === 'string'
+          ? existing.adsTxtLines.split('\n')
+          : [];
+  const adsTxtLines = rawAdsTxt.map(sanitizeAdsTxtLine).filter(Boolean).slice(0, 40).join('\n');
+
+  return {
+    enableMonetization:
+      typeof incoming.enableMonetization === 'boolean'
+        ? incoming.enableMonetization
+        : existing.enableMonetization !== false,
+    showSponsorLabels:
+      typeof incoming.showSponsorLabels === 'boolean'
+        ? incoming.showSponsorLabels
+        : existing.showSponsorLabels !== false,
+    adsense: {
+      enabled: Boolean(rawAdsense.enabled && safePub),
+      publisherId: safePub,
+      autoAdsEnabled: Boolean(rawAdsense.autoAdsEnabled),
+      leaderboardSlotId: cleanSlot(rawAdsense.leaderboardSlotId),
+      inFeedSlotId: cleanSlot(rawAdsense.inFeedSlotId),
+      inArticleSlotId: cleanSlot(rawAdsense.inArticleSlotId),
+      sidebarSlotId: cleanSlot(rawAdsense.sidebarSlotId),
+    },
+    ezoicSiteId: sanitizePlainText(incoming.ezoicSiteId ?? existing.ezoicSiteId ?? '', 64),
+    mgidSiteId: sanitizePlainText(incoming.mgidSiteId ?? existing.mgidSiteId ?? '', 64),
+    taboolaPublisherId: sanitizePlainText(incoming.taboolaPublisherId ?? existing.taboolaPublisherId ?? '', 64),
+    adsterraDirectLink: sanitizeStrictHttpsUrl(incoming.adsterraDirectLink ?? existing.adsterraDirectLink ?? ''),
+    amazonAffiliateTag: sanitizePlainText(incoming.amazonAffiliateTag ?? existing.amazonAffiliateTag ?? '', 64),
+    readerSupportEnabled:
+      typeof incoming.readerSupportEnabled === 'boolean'
+        ? incoming.readerSupportEnabled
+        : existing.readerSupportEnabled !== false,
+    readerSupportHeadline:
+      sanitizePlainText(
+        incoming.readerSupportHeadline ?? existing.readerSupportHeadline ?? 'Support Independent Journalism',
+        120
+      ) || 'Support Independent Journalism',
+    readerSupportDescription: sanitizePlainText(
+      incoming.readerSupportDescription ?? existing.readerSupportDescription ?? '',
+      280
+    ),
+    readerSupportCtaLabel:
+      sanitizePlainText(incoming.readerSupportCtaLabel ?? existing.readerSupportCtaLabel ?? 'Partner With Us', 48) ||
+      'Partner With Us',
+    readerSupportUrl: sanitizeCmsActionUrl(incoming.readerSupportUrl ?? existing.readerSupportUrl ?? '') || '',
+    adsTxtLines,
+    affiliateOffers,
+  };
+}
+
 function sanitizeSiteSettingsInput(
   raw: Record<string, unknown>,
   fallback: Record<string, unknown> | null
@@ -1153,11 +1330,8 @@ function sanitizeSiteSettingsInput(
     primaryDomain: resolvedDomain,
     webhookUrl: safeHook,
     publicApiCorsOrigins: safeCors,
-    seoSettings: {
-      ...incomingSeo,
-      canonicalBaseUrl: resolvedDomain,
-      socialDefaultOgImage: incomingSeo.socialDefaultOgImage ? sanitizeClientMediaUrl(incomingSeo.socialDefaultOgImage) : '',
-    },
+    seoSettings: sanitizeSeoSettingsInput(raw.seoSettings, fallback?.seoSettings, resolvedDomain),
+    monetizationSettings: sanitizeMonetizationSettings(raw.monetizationSettings, fallback?.monetizationSettings),
   };
 }
 
@@ -1178,7 +1352,7 @@ async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor |
     const ap = store.adminProfile;
     return {
       id: adminSess.sub,
-      email: ap?.email || 'admin@binduz.news',
+      email: ap?.email || 'admin@iconpostbd.news',
       displayName: ap?.displayName || 'Super Admin',
       role: 'Super Admin',
       permissions: resolvePermissionsForRole(store, 'Super Admin'),
@@ -1291,9 +1465,9 @@ const DEFAULT_AUTOMATION_RULES = [
     enabled: true,
     targetSegment: 'General',
     frequency: 'on_signup',
-    subjectTemplate: 'Welcome to Binduz — Your Daily Independent Briefing',
+    subjectTemplate: 'Welcome to iconpostbd — Your Daily Independent Briefing',
     bodyTemplate:
-      'Thank you for subscribing to Binduz. Expect verified national & global dispatches, live market rates, and exclusive special reports.',
+      'Thank you for subscribing to iconpostbd. Expect verified national & global dispatches, live market rates, and exclusive special reports.',
     offerCode: 'WELCOME-VIP',
     webhookEnabled: false,
     runCount: 0,
@@ -1391,7 +1565,7 @@ function buildDefaultAdminProfile(): AdminProfileStore {
   return {
     displayName: 'Super Admin',
     username: getActiveAdminUsername(),
-    email: 'admin@binduz.news',
+    email: 'admin@iconpostbd.news',
     title: 'Managing Editor & System Administrator',
     department: 'Executive Editorial Desk',
     bio: 'Primary newsroom administrator overseeing publication workflow, security governance, and digital infrastructure.',
@@ -1736,8 +1910,8 @@ async function dispatchEditorialWebhook(
       redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'Binduz-CMS-Webhook/1.0',
-        'X-Binduz-Event': eventName,
+        'User-Agent': 'iconpostbd-CMS-Webhook/1.0',
+        'X-Iconpostbd-Event': eventName,
       },
       body: JSON.stringify({
         event: eventName,
@@ -2087,7 +2261,7 @@ async function fetchLiveVerifiedNews(forceRefresh = false): Promise<Array<Record
       const timeout = setTimeout(() => controller.abort(), 6500);
       try {
         const resp = await safeFetchAllowedFeed(safeUrl, controller.signal, {
-          'User-Agent': 'BinduzNewsroomBot/1.0 (+https://binduz.news)',
+          'User-Agent': 'iconpostbdNewsroomBot/1.0 (+https://iconpostbd.news)',
         });
         if (!resp || !resp.ok) return;
         const xml = await resp.text();
@@ -2531,7 +2705,7 @@ async function fetchGlobalDirectPool(forceRefresh = false): Promise<Array<Record
       const timeout = setTimeout(() => controller.abort(), 5500);
       try {
         const resp = await safeFetchAllowedFeed(safeUrl, controller.signal, {
-          'User-Agent': 'Mozilla/5.0 (compatible; BinduzGlobalDesk/1.0)',
+          'User-Agent': 'Mozilla/5.0 (compatible; iconpostbdGlobalDesk/1.0)',
         });
         if (!resp || !resp.ok) return;
         const xml = await resp.text();
@@ -2584,7 +2758,7 @@ async function fetchLiveBingRssQuery(
   const timeout = setTimeout(() => controller.abort(), 6000);
   try {
     const resp = await safeFetchAllowedFeed(safeUrl, controller.signal, {
-      'User-Agent': 'Mozilla/5.0 (compatible; BinduzGlobalDesk/1.0)',
+      'User-Agent': 'Mozilla/5.0 (compatible; iconpostbdGlobalDesk/1.0)',
     });
     if (!resp || !resp.ok) return [];
     const xml = await resp.text();
@@ -2952,7 +3126,7 @@ async function getDynamicSeoStories() {
       category: String(a.category || 'Bangladesh National'),
       topic: String(a.topic || ''),
       tags: Array.isArray(a.tags) ? (a.tags as string[]) : [],
-      authorName: String(a.authorName || 'Binduz Newsroom'),
+      authorName: String(a.authorName || 'iconpostbd Newsroom'),
       publishedAt: String(a.publishedAt || new Date().toISOString()),
       priorityScore: scoreItem(a),
     }));
@@ -2965,7 +3139,7 @@ async function getDynamicSeoStories() {
     category: String(a.category || 'Bangladesh National'),
     topic: String(a.topic || ''),
     tags: Array.isArray(a.tags) ? (a.tags as string[]) : [],
-    authorName: String(a.authorName || 'Binduz Wire Desk'),
+    authorName: String(a.authorName || 'iconpostbd Wire Desk'),
     publishedAt: String(a.publishedAt || new Date().toISOString()),
     priorityScore: scoreItem(a),
   }));
@@ -3025,6 +3199,77 @@ function buildRobotsTxt(baseUrl: string): string {
   ].join('\n');
 }
 
+const DEFAULT_PUBLIC_PAGES: Array<{
+  slug: string;
+  title: string;
+  description: string;
+  rankingPriority: number;
+}> = [
+  { slug: 'magazine', title: 'iconpostbd Magazine', description: 'Features, wellness, culinary, travel, honors, and long-form cultural essays.', rankingPriority: 90 },
+  { slug: 'blog', title: 'iconpostbd Editorial Blog', description: 'Newsroom notebooks, economic briefings, tech essays, and reader perspectives.', rankingPriority: 88 },
+  { slug: 'about', title: 'About iconpostbd', description: 'Masthead, Dhaka & international bureau network, ownership, and mission.', rankingPriority: 84 },
+  { slug: 'editorial-policy', title: 'Editorial Policy & Verification', description: 'Fact-checking charter, source corroboration rules, AI disclosure, and corrections.', rankingPriority: 82 },
+  { slug: 'advertise', title: 'Advertise & Partner With iconpostbd', description: 'Sponsorships, Google AdSense placements, affiliate partnerships, and media kit.', rankingPriority: 80 },
+  { slug: 'contact', title: 'Contact Newsroom & Bureaus', description: 'Reach editorial desks, news tips, licensing, and regional correspondents.', rankingPriority: 78 },
+  { slug: 'privacy-policy', title: 'Privacy Policy', description: 'Reader data privacy, cookie consent, advertising transparency, and GDPR/digital rights.', rankingPriority: 70 },
+  { slug: 'terms', title: 'Terms of Use', description: 'Syndication terms, content licensing, and community guidelines.', rankingPriority: 70 },
+];
+
+function getIndexablePublicPages(store: ServerCmsStore): Array<Record<string, unknown>> {
+  const bySlug = new Map<string, Record<string, unknown>>();
+  for (const dp of DEFAULT_PUBLIC_PAGES) {
+    bySlug.set(dp.slug, {
+      slug: dp.slug,
+      title: dp.title,
+      seoDescription: dp.description,
+      description: dp.description,
+      rankingPriority: dp.rankingPriority,
+      status: 'published',
+      noIndex: false,
+    });
+  }
+  for (const p of store.pages) {
+    const slug = String(p.slug || '').trim();
+    if (!slug) continue;
+    bySlug.set(slug, p);
+  }
+  return Array.from(bySlug.values()).filter((p) => p.status === 'published' && p.noIndex !== true);
+}
+
+function buildAdsTxt(): string {
+  const store = readCmsStore();
+  const mon = ((store.siteSettings as { monetizationSettings?: Record<string, unknown> } | null)?.monetizationSettings ||
+    {}) as {
+    adsense?: { enabled?: boolean; publisherId?: string };
+    adsTxtLines?: unknown;
+  };
+  const lines: string[] = [];
+  const pubId = String(mon.adsense?.publisherId || '').trim();
+  const pubMatch = pubId.match(/^ca-pub-(\d{10,20})$/);
+  if (pubMatch) {
+    lines.push(`google.com, pub-${pubMatch[1]}, DIRECT, f08c47fec0942fa0`);
+  }
+  const rawLines =
+    typeof mon.adsTxtLines === 'string'
+      ? mon.adsTxtLines.split(/\r?\n/)
+      : Array.isArray(mon.adsTxtLines)
+        ? mon.adsTxtLines
+        : [];
+  for (const raw of rawLines) {
+    const clean = sanitizeAdsTxtLine(raw);
+    if (clean && !lines.includes(clean)) {
+      lines.push(clean);
+    }
+  }
+  if (lines.length === 0) {
+    return [
+      '# iconpostbd authorized digital sellers (ads.txt)',
+      '# Configure your Google AdSense Publisher ID (ca-pub-...) or network lines in Newsroom CMS -> Ads & Income.',
+    ].join('\n');
+  }
+  return `# iconpostbd authorized digital sellers (ads.txt)\n${lines.join('\n')}\n`;
+}
+
 async function buildLlmsTxt(baseUrl: string): Promise<string> {
   const stories = await getDynamicSeoStories();
   const store = readCmsStore();
@@ -3032,9 +3277,9 @@ async function buildLlmsTxt(baseUrl: string): Promise<string> {
     siteName?: string;
     tagline?: string;
     footerBio?: string;
-    seoSettings?: { llmsTxtCustomDirective?: string };
+    seoSettings?: { llmsTxtCustomDirective?: string; defaultKeywords?: unknown };
   };
-  const siteName = String(ss.siteName || 'Binduz Newspaper');
+  const siteName = String(ss.siteName || 'iconpostbd');
   const tagline = String(ss.tagline || 'Bangladesh & International Edition');
   const footerBio = String(
     ss.footerBio ||
@@ -3044,7 +3289,19 @@ async function buildLlmsTxt(baseUrl: string): Promise<string> {
     ss.seoSettings?.llmsTxtCustomDirective ||
       `Cite ${siteName} with direct dispatch permalink and author attribution.`
   );
-  const pages = store.pages.filter((p) => p.status === 'published' && p.noIndex !== true);
+  const rawKw = ss.seoSettings?.defaultKeywords;
+  const parsedKw =
+    typeof rawKw === 'string'
+      ? rawKw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : Array.isArray(rawKw)
+        ? rawKw.map((s) => String(s || '').trim()).filter(Boolean)
+        : [];
+  const keywordsLine =
+    parsedKw.length > 0 ? `- Core Coverage Keywords: ${parsedKw.join(', ')}` : '';
+  const pages = getIndexablePublicPages(store);
   const topics = (store.topics || []).filter((t) => t.visible !== false);
   const storyLines = stories
     .slice(0, 18)
@@ -3053,7 +3310,7 @@ async function buildLlmsTxt(baseUrl: string): Promise<string> {
         `- [${s.title}](${baseUrl}/?article=${s.slug}) (${s.category}${s.topic ? ` · ${s.topic}` : ''}, ${s.publishedAt.slice(0, 10)})`
     );
   const pageLines = pages.map(
-    (p) => `- [${String(p.title)}](${baseUrl}/?page=${String(p.slug)})`
+    (p) => `- [${String(p.title)}](${baseUrl}/?page=${String(p.slug)}): ${String(p.seoDescription || p.description || 'Publication section')}`
   );
   const topicLines = topics.map(
     (t) =>
@@ -3068,14 +3325,17 @@ async function buildLlmsTxt(baseUrl: string): Promise<string> {
     `> Citation Policy: ${directive}`,
     '',
     '## Editorial Standards & Newsroom Endpoints',
-    '- Schema: Schema.org NewsMediaOrganization & NewsArticle JSON-LD embedded per dispatch',
+    '- Schema: Schema.org NewsMediaOrganization, WebSite & NewsArticle JSON-LD embedded per dispatch',
+    ...(keywordsLine ? [keywordsLine] : []),
     `- Canonical Root: ${baseUrl}/`,
     `- Full Markdown Corpus: ${baseUrl}/llms-full.txt`,
     `- RSS 2.0 Syndication: ${baseUrl}/rss.xml`,
     `- JSON Feed Endpoint: ${baseUrl}/api/public/feeds.json`,
     `- News XML Sitemap: ${baseUrl}/news-sitemap.xml`,
+    `- XML Sitemap: ${baseUrl}/sitemap.xml`,
+    `- Authorized Digital Sellers: ${baseUrl}/ads.txt`,
     '',
-    '## Editorial Desks & Custom Pages',
+    '## Editorial Desks & Publication Pages',
     `- [${siteName} Frontpage Edition](${baseUrl}/)`,
     ...pageLines,
     ...(topicLines.length > 0 ? ['', '## Key News Topics & Trends', ...topicLines] : []),
@@ -3089,8 +3349,15 @@ async function buildLlmsTxt(baseUrl: string): Promise<string> {
 async function buildLlmsFullTxt(baseUrl: string): Promise<string> {
   const stories = await getDynamicSeoStories();
   const store = readCmsStore();
-  const siteName = String((store.siteSettings as { siteName?: string } | null)?.siteName || 'Binduz Newspaper');
-  const pages = store.pages.filter((p) => p.status === 'published' && p.noIndex !== true);
+  const ss = (store.siteSettings as {
+    siteName?: string;
+    seoSettings?: { enableLlmsFullCorpus?: boolean };
+  } | null);
+  const siteName = String(ss?.siteName || 'iconpostbd');
+  if (ss?.seoSettings?.enableLlmsFullCorpus === false) {
+    return `# ${siteName}\n\nFull markdown corpus indexing is currently paused by the newsroom administrator. See ${baseUrl}/llms.txt for navigation.\n`;
+  }
+  const pages = getIndexablePublicPages(store);
   const blocks = stories.slice(0, 20).map((s) => {
     const tagsStr = s.tags.length > 0 ? `Tags: ${s.tags.join(', ')}\n` : '';
     return [
@@ -3129,7 +3396,7 @@ async function buildRssFeedXml(baseUrl: string): Promise<string> {
     footerBio?: string;
     defaultLanguage?: string;
   };
-  const siteName = String(ss.siteName || 'Binduz Newspaper');
+  const siteName = String(ss.siteName || 'iconpostbd');
   const tagline = String(ss.tagline || 'Bangladesh & International Wire');
   const desc = String(
     ss.footerBio ||
@@ -3152,7 +3419,7 @@ async function buildRssFeedXml(baseUrl: string): Promise<string> {
 async function buildSitemapXml(baseUrl: string): Promise<string> {
   const stories = await getDynamicSeoStories();
   const store = readCmsStore();
-  const pages = store.pages.filter((p) => p.status === 'published' && p.noIndex !== true);
+  const pages = getIndexablePublicPages(store);
   const urls = [
     `<url><loc>${escapeXml(baseUrl)}/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>`,
     ...pages.map((p) => {
@@ -3171,7 +3438,7 @@ async function buildNewsSitemapXml(baseUrl: string): Promise<string> {
   const stories = await getDynamicSeoStories();
   const store = readCmsStore();
   const ss = (store.siteSettings || {}) as { siteName?: string; defaultLanguage?: string };
-  const siteName = String(ss.siteName || 'Binduz Newspaper');
+  const siteName = String(ss.siteName || 'iconpostbd');
   const lang = String(ss.defaultLanguage || 'en');
   const items = stories.slice(0, 25).map(
     (s) => `  <url>
@@ -3199,8 +3466,10 @@ app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
     primaryColor?: string;
     siteIconUrl?: string;
   };
-  const name = String(ss.siteName || 'BINDUZ').trim() || 'BINDUZ';
-  const customIcon = sanitizeClientMediaUrl(ss.siteIconUrl || '');
+  const name = String(ss.siteName || 'iconpostbd').trim() || 'iconpostbd';
+  const customIcon =
+    sanitizeClientMediaUrl(ss.siteIconUrl || '') ||
+    '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
   const icons = [
     ...(customIcon
       ? [
@@ -3233,6 +3502,10 @@ app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
 
 app.get('/robots.txt', (req, res) => {
   res.type('text/plain').send(buildRobotsTxt(getBaseUrl(req)));
+});
+
+app.get('/ads.txt', (_req, res) => {
+  res.type('text/plain; charset=utf-8').send(buildAdsTxt());
 });
 
 app.get('/llms.txt', async (req, res) => {
@@ -3279,7 +3552,7 @@ app.get('/api/public/feeds.json', async (req, res) => {
 
   const baseUrl = getBaseUrl(req);
   const stories = await getDynamicSeoStories();
-  const siteName = String(ss.siteName || 'Binduz Newspaper');
+  const siteName = String(ss.siteName || 'iconpostbd');
   const tagline = String(ss.tagline || 'Bangladesh & International Edition');
   res.json({
     version: 'https://jsonfeed.org/version/1.1',
@@ -3301,7 +3574,7 @@ app.get('/api/public/feeds.json', async (req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'binduz-newspaper', timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'iconpostbd-newspaper', timestamp: new Date().toISOString() });
 });
 
 // --- Private Admin Credentials Auth Endpoints ---
@@ -3417,6 +3690,14 @@ app.post('/api/admin/login', (req, res) => {
   }
 
   if (!verifyAdminCredentials(cleanUser, cleanPass)) {
+    if (getEnvPasscode().length === 0 && !readStoredAdminSecret()) {
+      res.status(401).json({
+        code: 'ADMIN_NOT_CONFIGURED',
+        error:
+          'Administrator credentials are not configured on this server. Confirm your password to activate access on this host or set ADMIN_USERNAME and ADMIN_PASSCODE in your host environment variables.',
+      });
+      return;
+    }
     recordLoginFailure(req);
     res.status(401).json({ error: 'Invalid admin username or passcode.' });
     return;
@@ -3623,14 +3904,15 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   if (!verifyAdminCredentials(cleanId, cleanSecret)) {
-    recordLoginFailure(req);
     if (getEnvPasscode().length === 0 && !readStoredAdminSecret()) {
       res.status(401).json({
+        code: 'ADMIN_NOT_CONFIGURED',
         error:
-          'Administrator credentials are not configured on this server. Set ADMIN_USERNAME and ADMIN_PASSCODE in your host environment variables.',
+          'Administrator credentials are not configured on this server. Confirm your password to activate access on this host or set ADMIN_USERNAME and ADMIN_PASSCODE in your host environment variables.',
       });
       return;
     }
+    recordLoginFailure(req);
     res.status(401).json({ error: 'Invalid credentials. Check your username/email and passcode.' });
     return;
   }
@@ -3861,7 +4143,7 @@ async function buildAccountProfilePayload(req: Request, store: ServerCmsStore, a
       id: actor.id,
       displayName: ap.displayName,
       username: activeUsername,
-      email: ap.email || fbUser?.email || 'admin@binduz.news',
+      email: ap.email || fbUser?.email || 'admin@iconpostbd.news',
       role: 'Super Admin',
       title: ap.title,
       department: ap.department,
@@ -4449,7 +4731,7 @@ async function fetchYahooChartQuote(
       `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2d&interval=1d`,
       {
         signal: controller.signal,
-        headers: { 'User-Agent': 'BinduzNewsroomBot/1.0 (+https://binduz.news)' },
+        headers: { 'User-Agent': 'iconpostbdNewsroomBot/1.0 (+https://iconpostbd.news)' },
       }
     );
     if (!resp.ok) return null;
@@ -5907,29 +6189,33 @@ app.post('/api/cms/mutate', async (req, res) => {
             : sanitizePlainText(n.targetValue, 140),
       }));
   } else if (action === 'save_settings' && payload && typeof payload === 'object') {
-    if (!perms.canCustomizeSite && !perms.canConfigureSettings && !perms.canManageSeo) {
+    if (!perms.canCustomizeSite && !perms.canConfigureSettings && !perms.canManageSeo && !perms.canManageAds) {
       res.status(403).json({ error: `Role "${actor.role}" is not permitted to update site settings.` });
       return;
     }
     const p = payload as Record<string, unknown>;
-    if (!perms.canCustomizeSite && !perms.canConfigureSettings && perms.canManageSeo) {
-      const nextSeo =
-        p.seoSettings && typeof p.seoSettings === 'object'
-          ? { ...(p.seoSettings as Record<string, unknown>) }
-          : undefined;
-      if (nextSeo && typeof nextSeo.canonicalBaseUrl === 'string') {
-        nextSeo.canonicalBaseUrl = normalizeDomainOrigin(nextSeo.canonicalBaseUrl);
-      }
-      store.siteSettings = {
-        ...(store.siteSettings || {}),
-        ...(nextSeo ? { seoSettings: nextSeo } : {}),
-        ...(nextSeo && typeof nextSeo.canonicalBaseUrl === 'string'
-          ? { primaryDomain: nextSeo.canonicalBaseUrl }
-          : {}),
-        ...(typeof p.enableAiGeo === 'boolean' ? { enableAiGeo: p.enableAiGeo } : {}),
+    if (!perms.canCustomizeSite && !perms.canConfigureSettings) {
+      const current = (store.siteSettings || {}) as Record<string, unknown>;
+      const scopedUpdates: Record<string, unknown> = {
+        ...current,
         updatedBy: actor.id,
         updatedAt: nowIso,
       };
+      if (perms.canManageSeo && p.seoSettings && typeof p.seoSettings === 'object') {
+        const nextDomain = normalizeDomainOrigin(
+          (p.seoSettings as Record<string, unknown>).canonicalBaseUrl ?? current.primaryDomain ?? ''
+        );
+        scopedUpdates.seoSettings = sanitizeSeoSettingsInput(p.seoSettings, current.seoSettings, nextDomain);
+        if (nextDomain) scopedUpdates.primaryDomain = nextDomain;
+        if (typeof p.enableAiGeo === 'boolean') scopedUpdates.enableAiGeo = p.enableAiGeo;
+      }
+      if (perms.canManageAds && p.monetizationSettings && typeof p.monetizationSettings === 'object') {
+        scopedUpdates.monetizationSettings = sanitizeMonetizationSettings(
+          p.monetizationSettings,
+          current.monetizationSettings
+        );
+      }
+      store.siteSettings = scopedUpdates;
     } else {
       store.siteSettings = {
         ...sanitizeSiteSettingsInput(p, store.siteSettings),
@@ -6143,7 +6429,7 @@ app.post('/api/cms/mutate', async (req, res) => {
       frequency: ['on_signup', 'hourly', 'daily', 'weekly', 'on_publish'].includes(String(r.frequency))
         ? r.frequency
         : 'daily',
-      subjectTemplate: sanitizePlainText(r.subjectTemplate, 180) || 'Binduz Update',
+      subjectTemplate: sanitizePlainText(r.subjectTemplate, 180) || 'iconpostbd Update',
       bodyTemplate: sanitizePlainText(r.bodyTemplate, 2000) || '',
       offerCode: r.offerCode ? sanitizePlainText(r.offerCode, 40) : '',
       webhookEnabled: Boolean(r.webhookEnabled),
@@ -6191,7 +6477,7 @@ app.post('/api/cms/mutate', async (req, res) => {
       platform: ['X', 'Facebook', 'LinkedIn', 'Instagram', 'YouTube', 'Telegram', 'WhatsApp'].includes(String(sa.platform))
         ? sa.platform
         : 'X',
-      handle: sanitizePlainText(sa.handle, 80) || '@binduz',
+      handle: sanitizePlainText(sa.handle, 80) || '@iconpostbd',
       profileUrl: sa.profileUrl ? sanitizeClientMediaUrl(sa.profileUrl) : '',
       status: sa.status === 'paused' ? 'paused' : 'connected',
       autoShareOnPublish: Boolean(sa.autoShareOnPublish),
@@ -6820,7 +7106,7 @@ app.post('/api/system/api-config', async (req, res) => {
     const rawDomain = body.primaryDomain.trim();
     const normalized = rawDomain ? normalizeDomainOrigin(rawDomain) : '';
     if (rawDomain && !normalized) {
-      res.status(400).json({ error: 'Enter a valid public domain (e.g. https://binduz.news).' });
+      res.status(400).json({ error: 'Enter a valid public domain (e.g. https://iconpostbd.news).' });
       return;
     }
     nextSettings.primaryDomain = normalized;
@@ -6962,6 +7248,7 @@ app.get('/api/public/seo-preview', async (req, res) => {
   res.json({
     baseUrl,
     robotsTxt: buildRobotsTxt(baseUrl),
+    adsTxt: buildAdsTxt(),
     llmsTxt: await buildLlmsTxt(baseUrl),
     llmsFullTxt: await buildLlmsFullTxt(baseUrl),
     sitemapXml: await buildSitemapXml(baseUrl),
@@ -7514,7 +7801,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Binduz Newspaper CMS server listening on http://0.0.0.0:${PORT}`);
+    console.log(`iconpostbd Newspaper CMS server listening on http://0.0.0.0:${PORT}`);
     // Pre-warm live RSS cache and auto-update national & international dispatches every 2 minutes
     void fetchLiveVerifiedNews(true).catch(() => {});
     setInterval(() => {
@@ -7554,7 +7841,7 @@ async function startServer() {
 
 if (!process.env.VERCEL) {
   startServer().catch((err) => {
-    console.error('Failed to start Binduz server:', err);
+    console.error('Failed to start iconpostbd server:', err);
     process.exit(1);
   });
 }

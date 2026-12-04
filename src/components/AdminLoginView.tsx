@@ -22,6 +22,7 @@ export function AdminLoginView() {
     permissions,
     isStaffAuthenticated,
     loginUnified,
+    claimAdminPasscode,
     refreshAdminAuthStatus,
     signOut,
     setActiveView,
@@ -31,6 +32,8 @@ export function AdminLoginView() {
 
   const [identifier, setIdentifier] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [needsInitialActivation, setNeedsInitialActivation] = useState(false);
   const [showPasscode, setShowPasscode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,14 +69,41 @@ export function AdminLoginView() {
       setError('Enter your password.');
       return;
     }
+
+    if (needsInitialActivation) {
+      if (confirmPasscode !== passcode) {
+        setError('Passwords do not match. Re-enter your password to activate administrator access.');
+        return;
+      }
+      setBusy(true);
+      const claimRes = await claimAdminPasscode(passcode, trimmedIdentifier);
+      setBusy(false);
+      if (!claimRes.ok) {
+        setError(claimRes.error || 'Could not activate administrator credentials on this server.');
+        return;
+      }
+      setNeedsInitialActivation(false);
+      setPasscode('');
+      setConfirmPasscode('');
+      setActiveView('newsroom');
+      return;
+    }
+
     setBusy(true);
     const res = await loginUnified(trimmedIdentifier, passcode);
     setBusy(false);
     if (!res.ok) {
+      if (res.code === 'ADMIN_NOT_CONFIGURED' && !trimmedIdentifier.includes('@')) {
+        setNeedsInitialActivation(true);
+        setConfirmPasscode('');
+        return;
+      }
       setError(res.error || 'Invalid credentials.');
       return;
     }
     setPasscode('');
+    setConfirmPasscode('');
+    setNeedsInitialActivation(false);
     setActiveView('newsroom');
   };
 
@@ -90,8 +120,8 @@ export function AdminLoginView() {
                 goHome();
               }
             }}
-            aria-label={`${siteSettings.siteName || 'BINDUZ'} Home`}
-            title={`Go to ${siteSettings.siteName || 'BINDUZ'} Homepage`}
+            aria-label={`${siteSettings.siteName || 'iconpostbd'} Home`}
+            title={`Go to ${siteSettings.siteName || 'iconpostbd'} Homepage`}
             className="flex items-center gap-3 text-left cursor-pointer group rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E1262D]"
           >
             {siteSettings.siteIconUrl ? (
@@ -105,11 +135,11 @@ export function AdminLoginView() {
                 style={{ backgroundColor: brandColor }}
                 className="w-8 h-8 text-white font-display font-black text-base flex items-center justify-center rounded-sm shrink-0 group-hover:opacity-90 transition-opacity"
               >
-                {siteSettings.brandMarkText || 'B'}
+                {siteSettings.brandMarkText || 'i'}
               </span>
             )}
             <span className="font-display font-bold text-lg tracking-tight text-neutral-900 dark:text-white group-hover:text-[#E1262D] transition-colors whitespace-nowrap">
-              {siteSettings.siteName || 'BINDUZ'}
+              {siteSettings.siteName || 'iconpostbd'}
             </span>
           </a>
 
@@ -194,7 +224,7 @@ export function AdminLoginView() {
                     <span>Editorial Portal</span>
                   </div>
                   <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-900 dark:text-white">
-                    Sign in to {siteSettings.siteName || 'BINDUZ'} CMS
+                    Sign in to {siteSettings.siteName || 'iconpostbd'} CMS
                   </h1>
                   <p className="text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
                     Enter your administrator username or staff email and password to manage the publication.
@@ -239,7 +269,10 @@ export function AdminLoginView() {
                         required
                         autoComplete="username"
                         value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
+                        onChange={(e) => {
+                          setIdentifier(e.target.value);
+                          if (needsInitialActivation) setNeedsInitialActivation(false);
+                        }}
                         placeholder="Username or email"
                         className="w-full h-11 pl-10 pr-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 text-sm text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E1262D]/20 focus:border-[#E1262D] transition-colors"
                       />
@@ -276,6 +309,47 @@ export function AdminLoginView() {
                     </div>
                   </div>
 
+                  {needsInitialActivation && (
+                    <div className="p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/90 dark:bg-amber-950/30 space-y-3">
+                      <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                        Administrator credentials are not initialized on this host yet. Re-enter your password to activate access for{' '}
+                        <span className="font-mono font-semibold">{identifier.trim()}</span>, or configure{' '}
+                        <span className="font-mono font-semibold">ADMIN_USERNAME</span> &amp;{' '}
+                        <span className="font-mono font-semibold">ADMIN_PASSCODE</span> in your host environment variables for permanent serverless persistence.
+                      </p>
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="cms-confirm-password"
+                          className="block text-xs font-semibold text-neutral-800 dark:text-neutral-200"
+                        >
+                          Confirm Password
+                        </label>
+                        <input
+                          id="cms-confirm-password"
+                          type={showPasscode ? 'text' : 'password'}
+                          required
+                          autoFocus
+                          autoComplete="new-password"
+                          value={confirmPasscode}
+                          onChange={(e) => setConfirmPasscode(e.target.value)}
+                          placeholder="Confirm password to activate"
+                          className="w-full h-10 px-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-neutral-950 text-sm text-neutral-900 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E1262D]/20 focus:border-[#E1262D]"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNeedsInitialActivation(false);
+                          setConfirmPasscode('');
+                          setError(null);
+                        }}
+                        className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 hover:underline cursor-pointer"
+                      >
+                        Cancel activation
+                      </button>
+                    </div>
+                  )}
+
                   {error && (
                     <div
                       role="alert"
@@ -291,7 +365,15 @@ export function AdminLoginView() {
                     style={{ backgroundColor: brandColor }}
                     className="w-full h-11 px-4 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
                   >
-                    <span>{busy ? 'Signing in...' : 'Sign In'}</span>
+                    <span>
+                      {busy
+                        ? needsInitialActivation
+                          ? 'Activating...'
+                          : 'Signing in...'
+                        : needsInitialActivation
+                          ? 'Activate & Sign In'
+                          : 'Sign In'}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>

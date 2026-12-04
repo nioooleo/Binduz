@@ -7,6 +7,12 @@ coverage/
 .env*
 !.env.example
 .binduz-admin-secret.json
+.binduz-session-secret
 .binduz-cms-store.json
 .binduz-api-keys.json
 .binduz-uploads/
+.iconpostbd-admin-secret.json
+.iconpostbd-session-secret
+.iconpostbd-cms-store.json
+.iconpostbd-api-keys.json
+.iconpostbd-uploads/

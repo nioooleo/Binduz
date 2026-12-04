@@ -55,7 +55,7 @@
   scrollbar-width: none;
 }
 
-@keyframes binduz-marquee {
+@keyframes iconpostbd-marquee {
   0% {
     transform: translateX(0);
   }
@@ -64,7 +64,7 @@
   }
 }
 
-@keyframes binduz-marquee-rtl {
+@keyframes iconpostbd-marquee-rtl {
   0% {
     transform: translateX(0);
   }
@@ -73,22 +73,22 @@
   }
 }
 
-.binduz-marquee-track {
+.iconpostbd-marquee-track {
   display: flex;
   width: max-content;
-  animation: binduz-marquee 58s linear infinite;
+  animation: iconpostbd-marquee 58s linear infinite;
 }
 
-[dir="rtl"] .binduz-marquee-track {
-  animation-name: binduz-marquee-rtl;
+[dir="rtl"] .iconpostbd-marquee-track {
+  animation-name: iconpostbd-marquee-rtl;
 }
 
-.binduz-marquee-container:hover .binduz-marquee-track,
-.binduz-marquee-track.is-paused {
+.iconpostbd-marquee-container:hover .iconpostbd-marquee-track,
+.iconpostbd-marquee-track.is-paused {
   animation-play-state: paused;
 }
 
-@keyframes binduz-eq-bar {
+@keyframes iconpostbd-eq-bar {
   0%, 100% {
     transform: scaleY(0.35);
   }
@@ -97,9 +97,9 @@
   }
 }
 
-.binduz-eq-bar {
+.iconpostbd-eq-bar {
   transform-origin: bottom;
-  animation: binduz-eq-bar 0.9s ease-in-out infinite;
+  animation: iconpostbd-eq-bar 0.9s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

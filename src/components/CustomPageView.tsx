@@ -25,6 +25,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNewspaper } from '../contexts/NewspaperContext';
 import { ActiveView, Article, CategoryName, CmsPage, PageBlock } from '../types/newspaper';
+import { AdSlotUnit } from './AdSlotUnit';
 import {
   claimAudioFocus,
   fetchServerTtsAudioUrl,
@@ -453,7 +454,7 @@ export function PageBlocksRenderer({
             : [
                 {
                   id: 'faq-1',
-                  title: 'How are Binduz editorial stories verified?',
+                  title: 'How are iconpostbd editorial stories verified?',
                   description:
                     'Every dispatch undergoes desk-level fact checking, copy proofreading, and editorial sign-off prior to publication.',
                 },
@@ -1403,7 +1404,25 @@ export function CustomPageView() {
     if (!page) return;
     const prevTitle = document.title;
     const pageTitle = page.seoTitle?.trim() || `${page.title} · ${siteSettings.siteName}`;
+    const pageDesc = (page.seoDescription || page.description || '').trim();
+    const pageCanonical = (page.canonicalUrl || window.location.href).trim();
     document.title = pageTitle;
+
+    const descMeta = document.querySelector('meta[name="description"]') as HTMLMetaElement | null;
+    const prevDesc = descMeta?.content ?? null;
+    if (descMeta && pageDesc) descMeta.content = pageDesc;
+
+    const ogTitleMeta = document.querySelector('meta[property="og:title"]') as HTMLMetaElement | null;
+    const prevOgTitle = ogTitleMeta?.content ?? null;
+    if (ogTitleMeta) ogTitleMeta.content = pageTitle;
+
+    const ogDescMeta = document.querySelector('meta[property="og:description"]') as HTMLMetaElement | null;
+    const prevOgDesc = ogDescMeta?.content ?? null;
+    if (ogDescMeta && pageDesc) ogDescMeta.content = pageDesc;
+
+    const canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    const prevCanonical = canonicalLink?.href ?? null;
+    if (canonicalLink && pageCanonical) canonicalLink.href = pageCanonical;
 
     let robotsMeta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
     const prevRobots = robotsMeta?.content ?? null;
@@ -1418,13 +1437,13 @@ export function CustomPageView() {
 
     const ldScript = document.createElement('script');
     ldScript.type = 'application/ld+json';
-    ldScript.id = 'binduz-custom-page-jsonld';
+    ldScript.id = 'iconpostbd-custom-page-jsonld';
     ldScript.text = JSON.stringify({
       '@context': 'https://schema.org',
       '@type': 'WebPage',
       name: pageTitle,
-      description: page.seoDescription || page.description || '',
-      url: page.canonicalUrl || window.location.href,
+      description: pageDesc,
+      url: pageCanonical,
       keywords: (page.focusKeywords || []).join(', '),
       primaryImageOfPage: page.ogImageUrl || siteSettings.seoSettings?.socialDefaultOgImage || '',
     });
@@ -1432,7 +1451,11 @@ export function CustomPageView() {
 
     return () => {
       document.title = prevTitle;
-      const existingLd = document.getElementById('binduz-custom-page-jsonld');
+      if (descMeta && prevDesc !== null) descMeta.content = prevDesc;
+      if (ogTitleMeta && prevOgTitle !== null) ogTitleMeta.content = prevOgTitle;
+      if (ogDescMeta && prevOgDesc !== null) ogDescMeta.content = prevOgDesc;
+      if (canonicalLink && prevCanonical !== null) canonicalLink.href = prevCanonical;
+      const existingLd = document.getElementById('iconpostbd-custom-page-jsonld');
       if (existingLd) existingLd.remove();
       if (page.noIndex && robotsMeta) {
         if (prevRobots === null) robotsMeta.remove();
@@ -1798,6 +1821,10 @@ export function CustomPageView() {
             </div>
           )}
         </section>
+      )}
+
+      {page.slug !== 'privacy-policy' && page.slug !== 'terms' && (
+        <AdSlotUnit placement="in_feed" className="pt-2" />
       )}
     </div>
   );
