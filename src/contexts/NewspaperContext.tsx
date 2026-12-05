@@ -252,13 +252,13 @@ interface NewspaperContextValue {
   deletePage: (pageId: string) => Promise<void>;
   fetchPageRevisions: (pageId: string) => Promise<Array<Record<string, unknown>>>;
 
-  saveHomepageSections: (sections: HomepageSection[]) => Promise<void>;
-  saveNavigationItems: (items: NavigationItem[]) => Promise<void>;
+  saveHomepageSections: (sections: HomepageSection[]) => Promise<boolean>;
+  saveNavigationItems: (items: NavigationItem[]) => Promise<boolean>;
   saveManagedCategories: (categories: ManagedCategory[]) => Promise<void>;
   saveManagedTopics: (topics: ManagedTopic[]) => Promise<void>;
   saveManagedTags: (tags: ManagedTag[]) => Promise<void>;
   saveSiteSettings: (settings: Partial<SiteSettings>) => Promise<{ ok: boolean; error?: string }>;
-  saveRolePermissions: (matrix: RolePermissionConfig[]) => Promise<void>;
+  saveRolePermissions: (matrix: RolePermissionConfig[]) => Promise<boolean>;
   saveRssFeeds: (feeds: RssFeedSource[]) => Promise<void>;
 
   runAiComposeAssist: (params: {
@@ -304,6 +304,7 @@ interface NewspaperContextValue {
     file: File,
     meta?: { title?: string; altText?: string; aspectRatio?: MediaAsset['aspectRatio'] }
   ) => Promise<MediaAsset | null>;
+  getLastUploadError: () => string | null;
   saveMediaAsset: (asset: Omit<MediaAsset, 'createdAt' | 'updatedAt'>) => Promise<void>;
   deleteMediaAsset: (assetId: string) => Promise<void>;
   saveCampaign: (campaign: Omit<AdCampaign, 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -564,7 +565,7 @@ async function prepareImageFileForUpload(
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
 
-        const targetMime = preferPng && pass === 0 ? 'image/png' : 'image/jpeg';
+        const targetMime = preferPng && pass < 3 ? 'image/png' : 'image/jpeg';
         const quality = targetMime === 'image/jpeg' ? Math.max(0.68, 0.9 - pass * 0.08) : undefined;
         const blob = await new Promise<Blob | null>((resolve) =>
           canvas.toBlob((b) => resolve(b), targetMime, quality)
@@ -610,6 +611,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [staffProfile, setStaffProfile] = useState<StaffAccount | null>(null);
   const [accountProfile, setAccountProfile] = useState<AdminProfileData | null>(null);
   const hasServerSiteSettingsRef = useRef(false);
+  const lastUploadErrorRef = useRef<string | null>(null);
+  const getLastUploadError = useCallback(() => lastUploadErrorRef.current, []);
   const [accountSession, setAccountSession] = useState<AccountSessionInfo | null>(null);
   const [profileSecurityLogs, setProfileSecurityLogs] = useState<AuditLogItem[]>([]);
   const [adminAuthStatus, setAdminAuthStatus] = useState<{
@@ -1113,9 +1116,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         const cookieToken = await restoreSessionFromCookie();
         if (cookieToken) {
           headers = { Authorization: `Bearer ${cookieToken}`, 'X-Requested-With': 'iconpostbd-cms' };
+        } else if (auth.currentUser) {
+          headers = await getAuthHeader(true);
         }
       }
-      if (!headers.Authorization) return false;
+      if (!headers.Authorization) {
+        throw new Error('Authorized staff or admin session required. Please sign in again via /deep/touch/mock.');
+      }
       const sendMutate = async (hdrs: Record<string, string>) =>
         fetch('/api/cms/mutate', {
           method: 'POST',
@@ -1141,6 +1148,10 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         throw new Error(`CMS backend endpoint unreachable on this domain (HTTP ${parsed.status}).`);
       }
       if (!parsed.ok) {
+        if (parsed.status === 401 && !auth.currentUser) {
+          setAdminToken(null);
+          setStaffToken(null);
+        }
         throw new Error(parsed.data?.error || 'Server CMS mutation failed.');
       }
       if (parsed.data?.store) syncServerStoreIntoState(parsed.data.store);
@@ -3014,7 +3025,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     async (article: Article) => {
       if (!isStaffAuthenticated) return;
       const nextHidden = !Boolean(article.isHidden);
-      await mutateServerCms('toggle_hide_article', { id: article.id, isHidden: nextHidden });
+      try {
+        await mutateServerCms('toggle_hide_article', { id: article.id, isHidden: nextHidden });
+      } catch (err) {
+        pushToast('Action Denied', err instanceof Error ? err.message : 'Unable to update visibility.');
+        return;
+      }
       if (user) {
         updateDoc(doc(db, 'articles', article.id), {
           isHidden: nextHidden,
@@ -3032,7 +3048,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const softDeleteArticle = useCallback(
     async (article: Article) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('soft_delete_article', { id: article.id });
+      try {
+        await mutateServerCms('soft_delete_article', { id: article.id });
+      } catch (err) {
+        pushToast('Trash Failed', err instanceof Error ? err.message : 'Unable to move post to trash.');
+        return;
+      }
       if (user) {
         updateDoc(doc(db, 'articles', article.id), {
           status: 'trashed',
@@ -3049,7 +3070,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const restoreArticle = useCallback(
     async (article: Article) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('restore_article', { id: article.id });
+      try {
+        await mutateServerCms('restore_article', { id: article.id });
+      } catch (err) {
+        pushToast('Restore Failed', err instanceof Error ? err.message : 'Unable to restore post.');
+        return;
+      }
       const restoredStatus =
         article.previousStatus && article.previousStatus !== 'trashed' ? article.previousStatus : 'draft';
       if (user) {
@@ -3086,7 +3112,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const deleteArticle = useCallback(
     async (articleId: string) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('delete_article', { id: articleId });
+      try {
+        await mutateServerCms('delete_article', { id: articleId });
+      } catch (err) {
+        pushToast('Delete Failed', err instanceof Error ? err.message : 'Unable to delete article.');
+        return;
+      }
       if (user) {
         try {
           await deleteDoc(doc(db, 'articles', articleId));
@@ -3214,7 +3245,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const deletePage = useCallback(
     async (pageId: string) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('delete_page', { id: pageId });
+      try {
+        await mutateServerCms('delete_page', { id: pageId });
+      } catch (err) {
+        pushToast('Delete Page Failed', err instanceof Error ? err.message : 'Unable to delete page.');
+        return;
+      }
       if (user) {
         await deleteDoc(doc(db, 'pages', pageId)).catch(() => {});
         await logAudit('DELETE_PAGE', 'page', pageId);
@@ -3241,15 +3277,15 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   );
 
   const saveHomepageSections = useCallback(
-    async (sections: HomepageSection[]) => {
-      if (!isStaffAuthenticated) return;
+    async (sections: HomepageSection[]): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
       const ordered = sections.map((s, idx) => ({ ...s, orderIndex: idx }));
-      setHomepageSections(ordered);
       try {
         await mutateServerCms('save_homepage_sections', { sections: ordered });
+        setHomepageSections(ordered);
       } catch (err) {
         pushToast('Save Layout Failed', err instanceof Error ? err.message : 'Unable to save homepage layout.');
-        return;
+        return false;
       }
 
       if (user) {
@@ -3285,20 +3321,21 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         }
       }
       pushToast('Homepage Updated', 'Section order and layout saved live.');
+      return true;
     },
     [isStaffAuthenticated, user, mutateServerCms, pushToast]
   );
 
   const saveNavigationItems = useCallback(
-    async (items: NavigationItem[]) => {
-      if (!isStaffAuthenticated) return;
+    async (items: NavigationItem[]): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
       const ordered = items.map((item, idx) => ({ ...item, orderIndex: idx }));
-      setNavigationItems(ordered);
       try {
         await mutateServerCms('save_navigation', { items: ordered });
+        setNavigationItems(ordered);
       } catch (err) {
         pushToast('Save Menus Failed', err instanceof Error ? err.message : 'Unable to save menus.');
-        return;
+        return false;
       }
 
       if (user) {
@@ -3323,6 +3360,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         }
       }
       pushToast('Menus Updated', 'Header & footer navigation saved.');
+      return true;
     },
     [isStaffAuthenticated, user, mutateServerCms, pushToast]
   );
@@ -3425,10 +3463,15 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   );
 
   const saveRolePermissions = useCallback(
-    async (matrix: RolePermissionConfig[]) => {
-      if (!isStaffAuthenticated) return;
-      setRolePermissionMatrix(matrix);
-      await mutateServerCms('save_role_permissions', { roles: matrix });
+    async (matrix: RolePermissionConfig[]): Promise<boolean> => {
+      if (!isStaffAuthenticated) return false;
+      try {
+        await mutateServerCms('save_role_permissions', { roles: matrix });
+        setRolePermissionMatrix(matrix);
+      } catch (err) {
+        pushToast('Save Permissions Failed', err instanceof Error ? err.message : 'Unable to save role permissions.');
+        return false;
+      }
       if (user) {
         try {
           const batch = writeBatch(db);
@@ -3466,6 +3509,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         }
       }
       pushToast('Permissions Updated', 'Granular role capabilities applied across all dashboards.');
+      return true;
     },
     [isStaffAuthenticated, user, mutateServerCms, pushToast]
   );
@@ -3473,7 +3517,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const saveRssFeeds = useCallback(
     async (feeds: RssFeedSource[]) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('save_rss_feeds', { feeds });
+      try {
+        await mutateServerCms('save_rss_feeds', { feeds });
+      } catch (err) {
+        pushToast('Feed Save Failed', err instanceof Error ? err.message : 'Unable to update RSS sources.');
+        return;
+      }
       await refreshLiveNews(true);
       pushToast('Live Feeds Updated', 'Verified journalism feeds refreshed.');
     },
@@ -3484,9 +3533,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     async (cats: ManagedCategory[]) => {
       if (!isStaffAuthenticated) return;
       const ordered = cats.map((c, idx) => ({ ...c, orderIndex: idx }));
-      setManagedCategories(ordered);
-      await mutateServerCms('save_categories', { categories: ordered });
-      pushToast('Categories Updated', `${ordered.length} editorial desks saved.`);
+      try {
+        await mutateServerCms('save_categories', { categories: ordered });
+        setManagedCategories(ordered);
+        pushToast('Categories Updated', `${ordered.length} editorial desks saved.`);
+      } catch (err) {
+        pushToast('Save Categories Failed', err instanceof Error ? err.message : 'Unable to save categories.');
+      }
     },
     [isStaffAuthenticated, mutateServerCms, pushToast]
   );
@@ -3495,9 +3548,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     async (topics: ManagedTopic[]) => {
       if (!isStaffAuthenticated) return;
       const ordered = topics.map((t, idx) => ({ ...t, orderIndex: idx }));
-      setManagedTopics(ordered);
-      await mutateServerCms('save_topics', { topics: ordered });
-      pushToast('Topics & Trends Updated', `${ordered.length} editorial topics saved.`);
+      try {
+        await mutateServerCms('save_topics', { topics: ordered });
+        setManagedTopics(ordered);
+        pushToast('Topics & Trends Updated', `${ordered.length} editorial topics saved.`);
+      } catch (err) {
+        pushToast('Save Topics Failed', err instanceof Error ? err.message : 'Unable to save topics.');
+      }
     },
     [isStaffAuthenticated, mutateServerCms, pushToast]
   );
@@ -3505,9 +3562,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const saveManagedTags = useCallback(
     async (tags: ManagedTag[]) => {
       if (!isStaffAuthenticated) return;
-      setManagedTags(tags);
-      await mutateServerCms('save_tags', { tags });
-      pushToast('Tags Registry Updated', `${tags.length} taxonomy tags saved.`);
+      try {
+        await mutateServerCms('save_tags', { tags });
+        setManagedTags(tags);
+        pushToast('Tags Registry Updated', `${tags.length} taxonomy tags saved.`);
+      } catch (err) {
+        pushToast('Save Tags Failed', err instanceof Error ? err.message : 'Unable to save tags.');
+      }
     },
     [isStaffAuthenticated, mutateServerCms, pushToast]
   );
@@ -3689,17 +3750,23 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       file: File,
       meta?: { title?: string; altText?: string; aspectRatio?: MediaAsset['aspectRatio'] }
     ): Promise<MediaAsset | null> => {
-      if (!isStaffAuthenticated) {
-        pushToast('Staff Login Required', 'Authenticate to upload files to Media Library.');
-        return null;
-      }
+      lastUploadErrorRef.current = null;
       let headers = await getAuthHeader();
-      if (!headers.Authorization && !adminToken && !staffToken) {
+      if (!headers.Authorization) {
         const cookieToken = await restoreSessionFromCookie();
         if (cookieToken) {
           headers = { Authorization: `Bearer ${cookieToken}`, 'X-Requested-With': 'iconpostbd-cms' };
+        } else if (auth.currentUser) {
+          headers = await getAuthHeader(true);
         }
       }
+      if (!headers.Authorization && !isStaffAuthenticated) {
+        const msg = 'Please sign in as an Administrator or authorized Staff member to upload files.';
+        lastUploadErrorRef.current = msg;
+        pushToast('Staff Login Required', msg);
+        return null;
+      }
+
       const preparedFile = await prepareImageFileForUpload(file, meta);
       const safeName = preparedFile.name.replace(/[^\w.\-\s]/g, '').trim() || 'upload.bin';
       const declaredMime = preparedFile.type || file.type || 'application/octet-stream';
@@ -3740,30 +3807,37 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         });
       };
 
+      const preferJson = preparedFile.size <= 2.5 * 1024 * 1024;
+      const sendPreferred = (hdrs: Record<string, string>) =>
+        preferJson ? sendJsonBase64Upload(hdrs) : sendBinaryUpload(hdrs);
+
       try {
-        let resp = await sendBinaryUpload(headers);
+        let resp = await sendPreferred(headers);
 
         if (resp.status === 401) {
           const cookieTok = await restoreSessionFromCookie();
           if (cookieTok) {
             headers = { Authorization: `Bearer ${cookieTok}`, 'X-Requested-With': 'iconpostbd-cms' };
-            resp = await sendBinaryUpload(headers);
+            resp = await sendPreferred(headers);
           } else if (auth.currentUser) {
             headers = await getAuthHeader(true);
             if (headers.Authorization) {
-              resp = await sendBinaryUpload(headers);
+              resp = await sendPreferred(headers);
             }
           }
         }
 
-        // Some serverless proxies/CDNs alter or drop raw binary streams; retry compact assets as JSON base64
-        if (
-          (resp.status === 400 || resp.status === 415 || resp.status >= 500) &&
-          preparedFile.size <= 3 * 1024 * 1024
-        ) {
-          const fallbackResp = await sendJsonBase64Upload(headers);
-          if (fallbackResp.ok || fallbackResp.status === 401 || fallbackResp.status === 403) {
-            resp = fallbackResp;
+        if (resp.status === 400 || resp.status === 413 || resp.status === 415 || resp.status >= 500) {
+          if (preferJson) {
+            const binaryResp = await sendBinaryUpload(headers);
+            if (binaryResp.ok || binaryResp.status === 401 || binaryResp.status === 403) {
+              resp = binaryResp;
+            }
+          } else if (preparedFile.size <= 3 * 1024 * 1024) {
+            const jsonResp = await sendJsonBase64Upload(headers);
+            if (jsonResp.ok || jsonResp.status === 401 || jsonResp.status === 403) {
+              resp = jsonResp;
+            }
           }
         }
 
@@ -3782,32 +3856,35 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             parsed.status === 413
               ? 'File exceeds live host upload limit (max ~4 MB on serverless hosting).'
               : parsed.status === 401 || parsed.status === 403
-                ? 'Session expired or server signing secret rotated. Please sign in again via /deep/touch/mock.'
+                ? 'Session expired or unauthorized for upload. Please sign in again via /deep/touch/mock.'
                 : `Upload failed (HTTP ${parsed.status}).`;
-          pushToast('Upload Rejected', parsed.data?.error || fallbackMsg);
+          const finalError = parsed.data?.error || fallbackMsg;
+          lastUploadErrorRef.current = finalError;
+          pushToast('Upload Rejected', finalError);
           return null;
         }
         const data = parsed.data || {};
         if (data.store) syncServerStoreIntoState(data.store);
         const asset = data.asset;
         if (asset) {
+          lastUploadErrorRef.current = null;
           pushToast(
             'File Uploaded',
             `${asset.title} (${(asset.mediaType || 'media').toUpperCase()}) added to library.`
           );
           return asset;
         }
-        pushToast('Upload Failed', 'Server accepted upload but did not return asset metadata.');
+        lastUploadErrorRef.current = 'Server accepted upload but did not return asset metadata.';
+        pushToast('Upload Failed', lastUploadErrorRef.current);
         return null;
       } catch (err) {
-        pushToast('Upload Failed', err instanceof Error ? err.message : 'Network error during upload.');
+        lastUploadErrorRef.current = err instanceof Error ? err.message : 'Network error during upload.';
+        pushToast('Upload Failed', lastUploadErrorRef.current);
         return null;
       }
     },
     [
       isStaffAuthenticated,
-      adminToken,
-      staffToken,
       getAuthHeader,
       restoreSessionFromCookie,
       syncServerStoreIntoState,
@@ -3819,7 +3896,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     async (asset: Omit<MediaAsset, 'createdAt' | 'updatedAt'>) => {
       if (!isStaffAuthenticated) return;
       const id = sanitizeId(asset.id || `media-${Date.now()}`);
-      await mutateServerCms('save_media', { ...asset, id });
+      try {
+        await mutateServerCms('save_media', { ...asset, id });
+      } catch (err) {
+        pushToast('Save Media Failed', err instanceof Error ? err.message : 'Unable to save media asset.');
+        return;
+      }
       if (user) {
         try {
           await setDoc(doc(db, 'media_assets', id), {
@@ -3845,7 +3927,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const deleteMediaAsset = useCallback(
     async (assetId: string) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('delete_media', { id: assetId });
+      try {
+        await mutateServerCms('delete_media', { id: assetId });
+      } catch (err) {
+        pushToast('Delete Media Failed', err instanceof Error ? err.message : 'Unable to delete media asset.');
+        return;
+      }
       if (user) await deleteDoc(doc(db, 'media_assets', assetId)).catch(() => {});
       pushToast('Media Deleted', assetId);
     },
@@ -3856,7 +3943,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     async (campaign: Omit<AdCampaign, 'createdAt' | 'updatedAt'>) => {
       if (!isStaffAuthenticated) return;
       const id = sanitizeId(campaign.id || `camp-${Date.now()}`);
-      await mutateServerCms('save_campaign', { ...campaign, id });
+      try {
+        await mutateServerCms('save_campaign', { ...campaign, id });
+      } catch (err) {
+        pushToast('Campaign Save Failed', err instanceof Error ? err.message : 'Unable to save campaign.');
+        return;
+      }
       if (user) {
         try {
           const ref = doc(db, 'campaigns', id);
@@ -3880,7 +3972,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const deleteCampaign = useCallback(
     async (campaignId: string) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('delete_campaign', { id: campaignId });
+      try {
+        await mutateServerCms('delete_campaign', { id: campaignId });
+      } catch (err) {
+        pushToast('Campaign Delete Failed', err instanceof Error ? err.message : 'Unable to delete campaign.');
+        return;
+      }
       if (user) await deleteDoc(doc(db, 'campaigns', campaignId)).catch(() => {});
       pushToast('Promotion Deleted', 'Brand promotion campaign removed.');
     },
@@ -4027,7 +4124,12 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const deleteSubscriber = useCallback(
     async (subscriberId: string) => {
       if (!isStaffAuthenticated) return;
-      await mutateServerCms('delete_subscriber', { id: subscriberId });
+      try {
+        await mutateServerCms('delete_subscriber', { id: subscriberId });
+      } catch (err) {
+        pushToast('Delete Subscriber Failed', err instanceof Error ? err.message : 'Unable to delete subscriber.');
+        return;
+      }
       if (user) await deleteDoc(doc(db, 'subscribers', subscriberId)).catch(() => {});
       pushToast('Subscriber Removed', 'Reader email removed from newsletter list.');
     },
@@ -4613,6 +4715,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     fetchSystemDiagnostics,
     runSystemAction,
     uploadMediaFile,
+    getLastUploadError,
     saveMediaAsset,
     deleteMediaAsset,
     saveCampaign,

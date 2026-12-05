@@ -423,7 +423,7 @@ service cloud.firestore {
         && data.url is string && data.url.size() >= 1 && data.url.size() <= 600
         && (!('mediaType' in data) || data.mediaType in ['image', 'video', 'pdf', 'audio'])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
-        && data.altText is string && data.altText.size() >= 4 && data.altText.size() <= 260
+        && data.altText is string && data.altText.size() >= 1 && data.altText.size() <= 260
         && data.aspectRatio in ['16:9', '4:3', '1:1', '3:4']
         && isValidId(data.uploadedBy)
         && data.createdAt is timestamp
@@ -448,7 +448,7 @@ service cloud.firestore {
         && (!('buttonText' in data) || (data.buttonText is string && data.buttonText.size() <= 60))
         && (!('offerCode' in data) || (data.offerCode is string && data.offerCode.size() <= 40))
         && (!('targetSegment' in data) || (data.targetSegment is string && data.targetSegment.size() <= 80))
-        && (!('budget' in data) || (data.budget is number && data.budget >= 0))
+        && (!('budget' in data) || ((data.budget is string && data.budget.size() <= 60) || (data.budget is number && data.budget >= 0)))
         && data.status in ['active', 'paused', 'scheduled', 'ended']
         && (!('startAt' in data) || (data.startAt is string && data.startAt.size() <= 64))
         && (!('endAt' in data) || (data.endAt is string && data.endAt.size() <= 64))
@@ -495,7 +495,7 @@ service cloud.firestore {
         && (!('headerCtaUrl' in data) || (data.headerCtaUrl is string && data.headerCtaUrl.size() <= 200))
         && (!('headerVariant' in data) || data.headerVariant in ['classic', 'centered', 'compact'])
         && (!('footerCopyright' in data) || (data.footerCopyright is string && data.footerCopyright.size() <= 160))
-        && (!('footerBio' in data) || (data.footerBio is string && data.footerBio.size() <= 320))
+        && (!('footerBio' in data) || (data.footerBio is string && data.footerBio.size() <= 400))
         && (!('primaryColor' in data) || (data.primaryColor is string && data.primaryColor.size() <= 24))
         && (!('secondaryColor' in data) || (data.secondaryColor is string && data.secondaryColor.size() <= 24))
         && (!('headerBgColor' in data) || (data.headerBgColor is string && data.headerBgColor.size() <= 24))

@@ -14,7 +14,7 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const firebaseConfig: { projectId?: string } = (() => {
+const firebaseConfig: { projectId?: string; firestoreDatabaseId?: string } = (() => {
   const candidates = [
     path.resolve(__dirname, 'firebase-applet-config.json'),
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
@@ -26,7 +26,7 @@ const firebaseConfig: { projectId?: string } = (() => {
         const raw = fs.readFileSync(fp, 'utf8');
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          return parsed as { projectId?: string };
+          return parsed as { projectId?: string; firestoreDatabaseId?: string };
         }
       }
     } catch {
@@ -34,7 +34,8 @@ const firebaseConfig: { projectId?: string } = (() => {
     }
   }
   const envProjectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
-  return envProjectId ? { projectId: envProjectId } : {};
+  const envDbId = (process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '').trim();
+  return envProjectId ? { projectId: envProjectId, ...(envDbId ? { firestoreDatabaseId: envDbId } : {}) } : {};
 })();
 
 function resolveWritableDataDir(): string {
@@ -316,6 +317,20 @@ function resolveSessionSigningSecret(): string {
         return saved;
       }
     }
+    const storedAdmin = readStoredAdminSecret();
+    if (storedAdmin?.hash && storedAdmin?.salt) {
+      const derived = crypto
+        .createHmac('sha256', storedAdmin.hash)
+        .update(`session:${storedAdmin.salt}:${firebaseConfig.projectId || 'iconpostbd'}`)
+        .digest('hex');
+      fallbackInMemorySessionSecret = derived;
+      fs.writeFileSync(secretFile, derived, { mode: 0o600 });
+      if (hasExternalKv()) {
+        kvCachedSessionSecret = derived;
+        queueKvWrite(kvSetText(KV_KEY_SESSION_SECRET, derived));
+      }
+      return derived;
+    }
     const generated = fallbackInMemorySessionSecret || crypto.randomBytes(32).toString('hex');
     fallbackInMemorySessionSecret = generated;
     fs.writeFileSync(secretFile, generated, { mode: 0o600 });
@@ -348,6 +363,45 @@ app.use(async (req: Request, _res: Response, next: NextFunction) => {
   ) {
     await ensureServerlessStoreHydrated();
   }
+  next();
+});
+
+// Origin-validated CORS & OPTIONS preflight handling for API, upload, manifest, and feed routes
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const isApiOrAssetRoute =
+    req.path.startsWith('/api') ||
+    req.path.startsWith('/uploads/') ||
+    req.path === '/manifest.webmanifest' ||
+    req.path === '/manifest.json';
+
+  if (!isApiOrAssetRoute && req.method !== 'OPTIONS') {
+    next();
+    return;
+  }
+
+  const origin = String(req.headers.origin || '').trim();
+  const trusted = origin ? isTrustedCmsOrigin(origin, req) : false;
+
+  if (origin && trusted) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Requested-With, Range, x-upload-mime, x-upload-filename, x-upload-title, x-upload-alt, x-upload-ratio'
+    );
+  }
+
+  if (req.method === 'OPTIONS') {
+    if (origin && !trusted && isApiOrAssetRoute) {
+      res.status(403).end();
+      return;
+    }
+    res.status(204).end();
+    return;
+  }
+
   next();
 });
 
@@ -789,8 +843,82 @@ function parseCookieHeader(req: Request): Record<string, string> {
 }
 
 function isRequestHttps(req: Request): boolean {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').toLowerCase();
-  return req.secure || proto.includes('https');
+  const xfProto = String(req.headers['x-forwarded-proto'] || req.protocol || '').toLowerCase();
+  const xfSsl = String(req.headers['x-forwarded-ssl'] || '').toLowerCase();
+  const forwarded = String(req.headers.forwarded || '').toLowerCase();
+  const origin = String(req.headers.origin || '').toLowerCase();
+  const referer = String(req.headers.referer || '').toLowerCase();
+  return (
+    req.secure ||
+    xfProto.includes('https') ||
+    xfSsl === 'on' ||
+    forwarded.includes('proto=https') ||
+    origin.startsWith('https://') ||
+    referer.startsWith('https://')
+  );
+}
+
+function isTrustedCmsOrigin(candidateOrigin: string, req: Request): boolean {
+  if (!candidateOrigin) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidateOrigin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+
+  const candidateHost = parsed.host.toLowerCase();
+  const candidateHostname = parsed.hostname.toLowerCase();
+  const candidateOriginNorm = parsed.origin.toLowerCase();
+
+  const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (forwardedHost && candidateHost === forwardedHost) {
+    return true;
+  }
+
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    (candidateHostname === 'localhost' || candidateHostname === '127.0.0.1' || candidateHostname === '0.0.0.0')
+  ) {
+    return true;
+  }
+
+  const trustedOrigins = new Set<string>();
+  const addTrusted = (raw?: string | null) => {
+    const norm = normalizeDomainOrigin(raw || '');
+    if (norm) trustedOrigins.add(norm.toLowerCase());
+  };
+
+  addTrusted(process.env.APP_URL);
+  if (process.env.VERCEL_URL) addTrusted(`https://${process.env.VERCEL_URL}`);
+  if (process.env.VERCEL_BRANCH_URL) addTrusted(`https://${process.env.VERCEL_BRANCH_URL}`);
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    addTrusted(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+
+  try {
+    const store = readCmsStore();
+    const ss = (store.siteSettings || {}) as {
+      primaryDomain?: string;
+      publicApiCorsOrigins?: string;
+      seoSettings?: { canonicalBaseUrl?: string };
+    };
+    addTrusted(ss.primaryDomain);
+    addTrusted(ss.seoSettings?.canonicalBaseUrl);
+    if (typeof ss.publicApiCorsOrigins === 'string' && ss.publicApiCorsOrigins.trim()) {
+      for (const entry of ss.publicApiCorsOrigins.split(',')) {
+        addTrusted(entry);
+      }
+    }
+  } catch {
+    // ignore store read issues during origin check
+  }
+
+  return trustedOrigins.has(candidateOriginNorm);
 }
 
 function setCmsSessionCookie(res: Response, req: Request, token: string, ttlHours = 8): void {
@@ -822,11 +950,13 @@ function passesCookieCsrfCheck(req: Request): boolean {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
   if (String(req.headers['x-requested-with'] || '').trim() === 'iconpostbd-cms') return true;
   const origin = String(req.headers.origin || '').trim();
-  const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
-  if (origin && forwardedHost) {
+  if (origin) {
+    return isTrustedCmsOrigin(origin, req);
+  }
+  const referer = String(req.headers.referer || '').trim();
+  if (referer) {
     try {
-      const u = new URL(origin);
-      return u.host.toLowerCase() === forwardedHost;
+      return isTrustedCmsOrigin(new URL(referer).origin, req);
     } catch {
       return false;
     }
@@ -1745,8 +1875,7 @@ interface AuthorizedActor {
   isAdmin: boolean;
 }
 
-async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor | null> {
-  const store = readCmsStore();
+function resolveTokenAuthorizedActor(req: Request, store: ServerCmsStore): AuthorizedActor | null {
   const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
   const adminSess = verifyAdminBearerToken(req, minAdminVer);
   if (adminSess) {
@@ -1779,6 +1908,42 @@ async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor |
       isAdmin: activeAcc.role === 'Super Admin' || activeAcc.role === 'Admin',
     };
   }
+  return null;
+}
+
+async function fetchFirestoreUserRole(uid: string, rawFirebaseToken: string): Promise<string | null> {
+  if (!firebaseConfig.projectId || !uid || !rawFirebaseToken) return null;
+  const dbId = (firebaseConfig.firestoreDatabaseId || '(default)').trim() || '(default)';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/users_private/${encodeURIComponent(uid)}`;
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${rawFirebaseToken}` },
+    });
+    if (!resp.ok) return null;
+    const doc = (await resp.json()) as { fields?: { role?: { stringValue?: string } } };
+    const roleVal = String(doc?.fields?.role?.stringValue || '').trim();
+    return VALID_SERVER_ROLES.has(roleVal) ? roleVal : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor | null> {
+  let store = readCmsStore();
+  let tokenActor = resolveTokenAuthorizedActor(req, store);
+  if (tokenActor) return tokenActor;
+
+  if (hasExternalKv()) {
+    await ensureServerlessStoreHydrated(true);
+    store = readCmsStore();
+    tokenActor = resolveTokenAuthorizedActor(req, store);
+    if (tokenActor) return tokenActor;
+  }
 
   const fbUser = await verifyFirebaseBearerToken(req);
   if (fbUser && fbUser.email_verified) {
@@ -1786,10 +1951,16 @@ async function verifyAnyAuthorizedStaff(req: Request): Promise<AuthorizedActor |
     const matchedStaff = store.staffAccounts.find(
       (a) => a.email.toLowerCase() === emailLower && a.status === 'active'
     );
-    const resolvedRole =
+    let resolvedRole =
       emailLower === 'nioooleo@gmail.com'
         ? 'Super Admin'
-        : matchedStaff?.role || 'Registered User';
+        : matchedStaff?.role || '';
+    if (!resolvedRole) {
+      const authHdr = String(req.headers.authorization || '');
+      const rawFbTok = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '';
+      const firestoreRole = await fetchFirestoreUserRole(fbUser.uid, rawFbTok);
+      resolvedRole = firestoreRole || 'Registered User';
+    }
     const perms = resolvePermissionsForRole(store, resolvedRole);
     return {
       id: fbUser.uid,
@@ -4005,6 +4176,9 @@ app.get('/api/admin/auth-status', (_req, res) => {
 
 app.post('/api/admin/claim', async (req, res) => {
   if (checkLoginLockout(req, res)) return;
+  if (hasExternalKv()) {
+    await ensureServerlessStoreHydrated(true);
+  }
   if (getEnvPasscode().length > 0) {
     res.status(403).json({ error: 'Admin credentials are managed by server environment Secrets.' });
     return;
@@ -4105,6 +4279,10 @@ app.post('/api/admin/login', async (req, res) => {
   if (requiresUsername && !cleanUser) {
     res.status(400).json({ error: 'Please enter your Admin Username and Passcode.' });
     return;
+  }
+
+  if (!verifyAdminCredentials(cleanUser, cleanPass) && hasExternalKv()) {
+    await ensureServerlessStoreHydrated(true);
   }
 
   if (!verifyAdminCredentials(cleanUser, cleanPass)) {
@@ -4244,7 +4422,7 @@ app.post('/api/auth/login', async (req, res) => {
     return;
   }
 
-  const store = readCmsStore();
+  let store = readCmsStore();
 
   // Route 1: Email address -> Staff Account Sign-In
   if (cleanId.includes('@')) {
@@ -4254,7 +4432,12 @@ app.post('/api/auth/login', async (req, res) => {
       res.status(400).json({ error: 'Valid staff email and password (6+ characters) are required.' });
       return;
     }
-    const account = store.staffAccounts.find((a) => a.email.toLowerCase() === normalizedEmail);
+    let account = store.staffAccounts.find((a) => a.email.toLowerCase() === normalizedEmail);
+    if (!account && hasExternalKv()) {
+      await ensureServerlessStoreHydrated(true);
+      store = readCmsStore();
+      account = store.staffAccounts.find((a) => a.email.toLowerCase() === normalizedEmail);
+    }
     if (!account) {
       recordLoginFailure(req);
       res.status(401).json({ error: 'Invalid credentials. Check your username/email and password.' });
@@ -4327,6 +4510,11 @@ app.post('/api/auth/login', async (req, res) => {
     return;
   }
 
+  if (!verifyAdminCredentials(cleanId, cleanSecret) && hasExternalKv()) {
+    await ensureServerlessStoreHydrated(true);
+    store = readCmsStore();
+  }
+
   if (!verifyAdminCredentials(cleanId, cleanSecret)) {
     if (getEnvPasscode().length === 0 && !readStoredAdminSecret()) {
       res.status(401).json({
@@ -4374,40 +4562,52 @@ app.post('/api/auth/login', async (req, res) => {
   });
 });
 
-app.get('/api/auth/session', (req, res) => {
+app.get('/api/auth/session', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  const store = readCmsStore();
-  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
-  const adminSess = verifyAdminBearerToken(req, minAdminVer);
-  if (adminSess) {
-    const rawCookieOrBearer = extractRawSessionToken(req, 'adm.');
-    res.json({
-      authenticated: true,
-      mode: 'admin',
-      token: rawCookieOrBearer,
-      expiresAt: adminSess.exp,
-      username: adminSess.sub,
-      role: 'Super Admin',
-    });
-    return;
-  }
-  const staffSess = verifyStaffBearerToken(req);
-  if (staffSess) {
-    const account = store.staffAccounts.find(
-      (a) => a.id === staffSess.sub && a.status === 'active'
-    );
-    if (account && (staffSess.ver ?? 1) >= (account.credentialVersion ?? 1)) {
-      const rawCookieOrBearer = extractRawSessionToken(req, 'stf.');
-      res.json({
-        authenticated: true,
-        mode: 'staff',
+  const tryMatchSession = (s: ServerCmsStore) => {
+    const minAdminVer = s.adminProfile?.credentialVersion ?? 1;
+    const adminSess = verifyAdminBearerToken(req, minAdminVer);
+    if (adminSess) {
+      const rawCookieOrBearer = extractRawSessionToken(req, 'adm.');
+      return {
+        authenticated: true as const,
+        mode: 'admin' as const,
         token: rawCookieOrBearer,
-        expiresAt: staffSess.exp,
-        account: sanitizeStaffAccount(account),
-        role: account.role,
-      });
-      return;
+        expiresAt: adminSess.exp,
+        username: adminSess.sub,
+        role: 'Super Admin',
+      };
     }
+    const staffSess = verifyStaffBearerToken(req);
+    if (staffSess) {
+      const account = s.staffAccounts.find(
+        (a) => a.id === staffSess.sub && a.status === 'active'
+      );
+      if (account && (staffSess.ver ?? 1) >= (account.credentialVersion ?? 1)) {
+        const rawCookieOrBearer = extractRawSessionToken(req, 'stf.');
+        return {
+          authenticated: true as const,
+          mode: 'staff' as const,
+          token: rawCookieOrBearer,
+          expiresAt: staffSess.exp,
+          account: sanitizeStaffAccount(account),
+          role: account.role,
+        };
+      }
+    }
+    return null;
+  };
+
+  let store = readCmsStore();
+  let matched = tryMatchSession(store);
+  if (!matched && hasExternalKv()) {
+    await ensureServerlessStoreHydrated(true);
+    store = readCmsStore();
+    matched = tryMatchSession(store);
+  }
+  if (matched) {
+    res.json(matched);
+    return;
   }
   res.json({ authenticated: false });
 });
@@ -4711,39 +4911,69 @@ app.put('/api/profile/me', async (req, res) => {
   const staffSess = adminSess ? null : verifyStaffBearerToken(req);
 
   if (staffSess || actor.role !== 'Super Admin') {
-    const staffIdx = store.staffAccounts.findIndex(
+    let staffIdx = store.staffAccounts.findIndex(
       (a) =>
         (staffSess && a.id === staffSess.sub) ||
+        a.id === actor.id ||
         (actor.email && a.email.toLowerCase() === actor.email.toLowerCase())
     );
     if (staffIdx < 0) {
-      res.status(404).json({ error: 'Staff profile record not found on server.' });
-      return;
+      if (staffSess || !actor.email) {
+        res.status(404).json({ error: 'Staff profile record not found on server.' });
+        return;
+      }
+      const randSalt = crypto.randomBytes(16).toString('hex');
+      const createdAcc: StaffAccountRecord = {
+        id: actor.id,
+        name: displayName,
+        email: actor.email.toLowerCase(),
+        role: actor.role,
+        title,
+        department,
+        bio,
+        avatarUrl,
+        phone,
+        location,
+        timezone,
+        preferredLanguage,
+        socialLinks: { x: socialX, linkedin: socialLinkedin, website: socialWebsite },
+        notifications,
+        credentialVersion: 1,
+        status: 'active',
+        passwordSalt: randSalt,
+        passwordHash: hashPasscode(crypto.randomBytes(24).toString('hex'), randSalt),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      store.staffAccounts.push(createdAcc);
+      staffIdx = store.staffAccounts.length - 1;
+    } else {
+      const existingAcc = store.staffAccounts[staffIdx];
+      store.staffAccounts[staffIdx] = {
+        ...existingAcc,
+        name: displayName,
+        title,
+        department,
+        bio,
+        avatarUrl,
+        phone,
+        location,
+        timezone,
+        preferredLanguage,
+        socialLinks: { x: socialX, linkedin: socialLinkedin, website: socialWebsite },
+        notifications,
+        updatedAt: nowIso,
+      };
     }
-    const existingAcc = store.staffAccounts[staffIdx];
-    store.staffAccounts[staffIdx] = {
-      ...existingAcc,
-      name: displayName,
-      title,
-      department,
-      bio,
-      avatarUrl,
-      phone,
-      location,
-      timezone,
-      preferredLanguage,
-      socialLinks: { x: socialX, linkedin: socialLinkedin, website: socialWebsite },
-      notifications,
-      updatedAt: nowIso,
-    };
+    const savedAcc = store.staffAccounts[staffIdx];
     store.auditLogs.unshift({
       id: `log-${Date.now()}`,
-      actorId: existingAcc.id,
-      actorRole: existingAcc.role,
+      actorId: savedAcc.id,
+      actorRole: savedAcc.role,
       action: 'PROFILE_UPDATED',
       targetType: 'profile',
-      targetId: existingAcc.id,
-      details: `${displayName} (${existingAcc.email}) updated personal staff profile & preferences.`,
+      targetId: savedAcc.id,
+      details: `${displayName} (${savedAcc.email}) updated personal staff profile & preferences.`,
       createdAt: nowIso,
     });
     store.auditLogs = store.auditLogs.slice(0, 150);
@@ -4751,7 +4981,7 @@ app.put('/api/profile/me', async (req, res) => {
     await flushPendingKvWrites();
 
     const payload = await buildAccountProfilePayload(req, store, actor);
-    res.json({ ok: true, ...payload, account: sanitizeStaffAccount(store.staffAccounts[staffIdx]) });
+    res.json({ ok: true, ...payload, account: sanitizeStaffAccount(savedAcc) });
     return;
   }
 
@@ -5849,10 +6079,11 @@ app.post('/api/comments', async (req, res) => {
     ...(store.analytics.recentEvents || []),
   ].slice(0, 40);
   writeCmsStore(store);
+  await flushPendingKvWrites();
   res.json({ ok: true, comment: newComment, heldForModeration: initialStatus === 'flagged' });
 });
 
-app.post('/api/comments/report', (req, res) => {
+app.post('/api/comments/report', async (req, res) => {
   const commentId = String(req.body?.commentId || '').trim().slice(0, 128);
   if (!commentId) {
     res.status(400).json({ error: 'Valid commentId is required.' });
@@ -5878,10 +6109,11 @@ app.post('/api/comments/report', (req, res) => {
     updatedAt: new Date().toISOString(),
   };
   writeCmsStore(store);
+  await flushPendingKvWrites();
   res.json({ ok: true, reportCount: nextReports, status: nextStatus });
 });
 
-app.post('/api/subscribers', (req, res) => {
+app.post('/api/subscribers', async (req, res) => {
   const { email, name, frequency, topics, preferredLanguage } = req.body ?? {};
   const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 180);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -5952,10 +6184,11 @@ app.post('/api/subscribers', (req, res) => {
   }
   store.subscribers = store.subscribers.slice(0, 1000);
   writeCmsStore(store);
+  await flushPendingKvWrites();
   res.json({ ok: true });
 });
 
-app.post('/api/analytics/event', (req, res) => {
+app.post('/api/analytics/event', async (req, res) => {
   const {
     type,
     articleId,
@@ -6112,6 +6345,7 @@ app.post('/api/analytics/event', (req, res) => {
   }
 
   writeCmsStore(store);
+  await flushPendingKvWrites();
   res.json({ ok: true });
 });
 
@@ -6214,8 +6448,9 @@ app.post(
   '/api/cms/upload',
   (req: Request, res: Response, next: NextFunction) => {
     const ct = String(req.headers['content-type'] || '').toLowerCase();
-    // Skip express.raw if express.json or serverless runtime already parsed req.body
+    // Skip express.raw if stream was already drained, express.json parsed req.body, or serverless runtime populated req.body
     if (
+      req.readableEnded ||
       Buffer.isBuffer(req.body) ||
       req.body instanceof Uint8Array ||
       typeof req.body === 'string' ||
@@ -6233,7 +6468,19 @@ app.post(
       res.status(401).json({ error: 'Authorized staff or admin session required to upload files.' });
       return;
     }
-    if (!actor.permissions.canManageMedia && !actor.permissions.canWriteDraft && !actor.isAdmin) {
+    const canUploadFiles = Boolean(
+      actor.isAdmin ||
+        actor.permissions.canManageMedia ||
+        actor.permissions.canWriteDraft ||
+        actor.permissions.canEditAll ||
+        actor.permissions.canPublish ||
+        actor.permissions.canManagePages ||
+        actor.permissions.canCustomizeSite ||
+        actor.permissions.canManageAds ||
+        actor.permissions.canManageSeo ||
+        actor.permissions.canManageSocial
+    );
+    if (!canUploadFiles) {
       res.status(403).json({
         error: `Role "${actor.role}" does not have permission to upload media assets.`,
       });
@@ -6825,7 +7072,19 @@ app.post('/api/cms/mutate', async (req, res) => {
       };
     }
   } else if (action === 'save_media' && payload && typeof payload === 'object') {
-    if (!perms.canManageMedia) {
+    const canSaveMedia = Boolean(
+      actor.isAdmin ||
+        perms.canManageMedia ||
+        perms.canWriteDraft ||
+        perms.canEditAll ||
+        perms.canPublish ||
+        perms.canManagePages ||
+        perms.canCustomizeSite ||
+        perms.canManageAds ||
+        perms.canManageSeo ||
+        perms.canManageSocial
+    );
+    if (!canSaveMedia) {
       res.status(403).json({ error: `Role "${actor.role}" is not permitted to manage media assets.` });
       return;
     }
@@ -7511,6 +7770,9 @@ app.get('/api/system/diagnostics', async (req, res) => {
     revisionCount,
     auditLogCount: store.auditLogs.length,
     feedBreakdown,
+    kvConfigured: hasExternalKv(),
+    blobConfigured: Boolean(BLOB_TOKEN),
+    isServerless: Boolean(process.env.VERCEL),
     serverTime: new Date().toISOString(),
   });
 });

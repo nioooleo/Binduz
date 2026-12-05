@@ -83,6 +83,7 @@ import {
   RolePermissionSet,
   RssFeedSource,
   SchemaNewsType,
+  SiteSettings,
   StaffAccount,
   SubscriberDispatchRecord,
 } from '../types/newspaper';
@@ -206,6 +207,7 @@ export function NewsroomDashboard() {
     mediaAssets,
     saveMediaAsset,
     uploadMediaFile,
+    getLastUploadError,
     deleteMediaAsset,
     campaigns,
     saveCampaign,
@@ -499,20 +501,31 @@ export function NewsroomDashboard() {
 
   // --- Homepage Section Customizer State ---
   const [localSections, setLocalSections] = useState<HomepageSection[]>(homepageSections);
+  const isSectionsDirtyRef = useRef(false);
   const [dragSecIdx, setDragSecIdx] = useState<number | null>(null);
   const [selectedSecId, setSelectedSecId] = useState<string>(homepageSections[0]?.id || '');
 
   useEffect(() => {
-    setLocalSections(homepageSections);
+    if (!isSectionsDirtyRef.current) {
+      setLocalSections(homepageSections);
+    }
   }, [homepageSections]);
 
   // --- Site Appearance & Menus State ---
   const [localSettings, setLocalSettings] = useState(siteSettings);
+  const isAppearanceDirtyRef = useRef(false);
+  const updateLocalSettings = (
+    updater: SiteSettings | ((prev: SiteSettings) => SiteSettings)
+  ) => {
+    isAppearanceDirtyRef.current = true;
+    setLocalSettings(updater);
+  };
   const [uploadingBrandAsset, setUploadingBrandAsset] = useState<'siteIcon' | 'favicon' | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [appearanceBanner, setAppearanceBanner] = useState<{ ok: boolean; msg: string } | null>(null);
   const [savingArticle, setSavingArticle] = useState(false);
   const [localNav, setLocalNav] = useState<NavigationItem[]>(navigationItems);
+  const isNavDirtyRef = useRef(false);
 
   const handleBrandAssetUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -532,7 +545,9 @@ export function NewsroomDashboard() {
       if (!asset) {
         setAppearanceBanner({
           ok: false,
-          msg: `Could not upload ${target === 'siteIcon' ? 'brand logo' : 'favicon'}. Check file format and try again.`,
+          msg:
+            getLastUploadError() ||
+            `Could not upload ${target === 'siteIcon' ? 'brand logo' : 'favicon'}. Check file format and try again.`,
         });
         return;
       }
@@ -541,8 +556,10 @@ export function NewsroomDashboard() {
       setLocalSettings(nextSettings);
       const res = await saveSiteSettings(nextSettings);
       if (res?.ok === false) {
+        isAppearanceDirtyRef.current = true;
         setAppearanceBanner({ ok: false, msg: res.error || 'Failed to save uploaded brand asset.' });
       } else {
+        isAppearanceDirtyRef.current = false;
         setAppearanceBanner({
           ok: true,
           msg: `${target === 'siteIcon' ? 'Brand logo' : 'Browser favicon'} uploaded and applied live.`,
@@ -558,11 +575,15 @@ export function NewsroomDashboard() {
   const [newNavTarget, setNewNavTarget] = useState('');
 
   useEffect(() => {
-    setLocalSettings(siteSettings);
+    if (!isAppearanceDirtyRef.current) {
+      setLocalSettings(siteSettings);
+    }
   }, [siteSettings]);
 
   useEffect(() => {
-    setLocalNav(navigationItems);
+    if (!isNavDirtyRef.current) {
+      setLocalNav(navigationItems);
+    }
   }, [navigationItems]);
 
   // --- Media & Brand Promotions State ---
@@ -631,8 +652,11 @@ export function NewsroomDashboard() {
 
   // --- Governance: Staff Accounts, Role Matrix & Audit Filter State ---
   const [localMatrix, setLocalMatrix] = useState<RolePermissionConfig[]>(rolePermissionMatrix);
+  const isMatrixDirtyRef = useRef(false);
   useEffect(() => {
-    setLocalMatrix(rolePermissionMatrix);
+    if (!isMatrixDirtyRef.current) {
+      setLocalMatrix(rolePermissionMatrix);
+    }
   }, [rolePermissionMatrix]);
 
   const [staffFormId, setStaffFormId] = useState<string | null>(null);
@@ -1112,6 +1136,7 @@ export function NewsroomDashboard() {
     const copy = [...localSections];
     const [moved] = copy.splice(from, 1);
     copy.splice(to, 0, moved);
+    isSectionsDirtyRef.current = true;
     setLocalSections(copy.map((s, idx) => ({ ...s, orderIndex: idx })));
   };
 
@@ -1146,17 +1171,20 @@ export function NewsroomDashboard() {
       promoButtonText: sectionType === 'custom_banner' ? 'Learn More' : undefined,
       promoButtonUrl: sectionType === 'custom_banner' ? 'scroll:newsletter' : undefined,
     };
+    isSectionsDirtyRef.current = true;
     setLocalSections([...localSections, newSec]);
     setSelectedSecId(id);
   };
 
   const updateSelectedSection = (patch: Partial<HomepageSection>) => {
+    isSectionsDirtyRef.current = true;
     setLocalSections((prev) =>
       prev.map((s) => (s.id === selectedSecId ? { ...s, ...patch } : s))
     );
   };
 
   const removeHomepageSection = (id: string) => {
+    isSectionsDirtyRef.current = true;
     setLocalSections((prev) => prev.filter((s) => s.id !== id));
   };
 
@@ -1174,6 +1202,7 @@ export function NewsroomDashboard() {
       orderIndex: localNav.length,
       visible: true,
     };
+    isNavDirtyRef.current = true;
     setLocalNav([...localNav, item]);
     setNewNavLabel('');
     setNewNavTarget('');
@@ -1185,6 +1214,7 @@ export function NewsroomDashboard() {
     const copy = [...localNav];
     const [m] = copy.splice(idx, 1);
     copy.splice(target, 0, m);
+    isNavDirtyRef.current = true;
     setLocalNav(copy.map((n, i) => ({ ...n, orderIndex: i })));
   };
 
@@ -1364,6 +1394,7 @@ export function NewsroomDashboard() {
   };
 
   const toggleRolePermission = (roleName: RoleName, permKey: keyof RolePermissionSet) => {
+    isMatrixDirtyRef.current = true;
     setLocalMatrix((prev) =>
       prev.map((row) =>
         row.roleName === roleName ? { ...row, [permKey]: !row[permKey] } : row
@@ -1377,6 +1408,7 @@ export function NewsroomDashboard() {
       roleName,
       ...ROLE_PERMISSIONS[roleName],
     }));
+    isMatrixDirtyRef.current = true;
     setLocalMatrix(defaults);
     pushToast('Defaults Loaded', 'Click "Save Role Permissions" to apply default capabilities.');
   };
@@ -4170,6 +4202,7 @@ export function NewsroomDashboard() {
                     <button
                       type="button"
                       onClick={() => {
+                        isSectionsDirtyRef.current = true;
                         setLocalSections(DEFAULT_HOMEPAGE_SECTIONS);
                         setSelectedSecId(DEFAULT_HOMEPAGE_SECTIONS[0]?.id || '');
                         pushToast('Sections Reset', 'Default homepage stack loaded. Click Save to publish.');
@@ -4181,7 +4214,10 @@ export function NewsroomDashboard() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void saveHomepageSections(localSections)}
+                      onClick={async () => {
+                        const ok = await saveHomepageSections(localSections);
+                        if (ok) isSectionsDirtyRef.current = false;
+                      }}
                       className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] bg-[#E1262D] hover:bg-[#c51e24] text-white font-bold rounded cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
@@ -4223,11 +4259,12 @@ export function NewsroomDashboard() {
                       >
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            isSectionsDirtyRef.current = true;
                             setLocalSections((prev) =>
                               prev.map((s) => (s.id === sec.id ? { ...s, visible: !s.visible } : s))
-                            )
-                          }
+                            );
+                          }}
                           aria-label={sec.visible ? 'Hide section' : 'Show section'}
                           className="p-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                         >
@@ -4530,6 +4567,7 @@ export function NewsroomDashboard() {
                           msg: res.error || 'Could not save site appearance settings.',
                         });
                       } else {
+                        isAppearanceDirtyRef.current = false;
                         setAppearanceBanner({
                           ok: true,
                           msg: 'Live site name, tagline, icon, favicon, colors & bio saved.',
@@ -4569,7 +4607,7 @@ export function NewsroomDashboard() {
                         type="text"
                         value={localSettings.siteName}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, siteName: e.target.value })
+                          updateLocalSettings({ ...localSettings, siteName: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                       />
@@ -4581,7 +4619,7 @@ export function NewsroomDashboard() {
                         maxLength={3}
                         value={localSettings.brandMarkText || 'B'}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, brandMarkText: e.target.value })
+                          updateLocalSettings({ ...localSettings, brandMarkText: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-bold"
                       />
@@ -4595,7 +4633,7 @@ export function NewsroomDashboard() {
                         type="text"
                         value={localSettings.tagline || ''}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, tagline: e.target.value })
+                          updateLocalSettings({ ...localSettings, tagline: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                       />
@@ -4609,7 +4647,7 @@ export function NewsroomDashboard() {
                         type="url"
                         value={localSettings.primaryDomain || ''}
                         onChange={(e) =>
-                          setLocalSettings({
+                          updateLocalSettings({
                             ...localSettings,
                             primaryDomain: e.target.value,
                             seoSettings: {
@@ -4652,7 +4690,7 @@ export function NewsroomDashboard() {
                             type="text"
                             value={localSettings.siteIconUrl || ''}
                             onChange={(e) =>
-                              setLocalSettings({ ...localSettings, siteIconUrl: e.target.value })
+                              updateLocalSettings({ ...localSettings, siteIconUrl: e.target.value })
                             }
                             placeholder="/assets/aistudio/IMG-20261205-WA0000_1__47b4e567.jpg or https://..."
                             className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
@@ -4674,11 +4712,12 @@ export function NewsroomDashboard() {
                           {localSettings.siteIconUrl && (
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
                                 const defaultLogo = '/assets/aistudio/IMG-20261205-WA0000_1__47b4e567.jpg';
                                 const next = { ...localSettings, siteIconUrl: defaultLogo };
                                 setLocalSettings(next);
-                                void saveSiteSettings(next);
+                                const res = await saveSiteSettings(next);
+                                if (res?.ok !== false) isAppearanceDirtyRef.current = false;
                               }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
@@ -4707,7 +4746,7 @@ export function NewsroomDashboard() {
                             type="text"
                             value={localSettings.faviconUrl || ''}
                             onChange={(e) =>
-                              setLocalSettings({ ...localSettings, faviconUrl: e.target.value })
+                              updateLocalSettings({ ...localSettings, faviconUrl: e.target.value })
                             }
                             placeholder="/favicon-48x48.png or /uploads/..."
                             className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
@@ -4729,11 +4768,12 @@ export function NewsroomDashboard() {
                           {localSettings.faviconUrl && (
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
                                 const defaultFavicon = '/assets/aistudio/WhatsApp_Image_2026-12-03_at_6.50.36_PM__1__8510fbb0.jpeg';
                                 const next = { ...localSettings, faviconUrl: defaultFavicon };
                                 setLocalSettings(next);
-                                void saveSiteSettings(next);
+                                const res = await saveSiteSettings(next);
+                                if (res?.ok !== false) isAppearanceDirtyRef.current = false;
                               }}
                               className="px-2 py-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
                             >
@@ -4772,7 +4812,7 @@ export function NewsroomDashboard() {
                         type="text"
                         value={localSettings.headerCtaLabel || ''}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, headerCtaLabel: e.target.value })
+                          updateLocalSettings({ ...localSettings, headerCtaLabel: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                       />
@@ -4783,7 +4823,7 @@ export function NewsroomDashboard() {
                         type="text"
                         value={localSettings.headerCtaUrl || ''}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, headerCtaUrl: e.target.value })
+                          updateLocalSettings({ ...localSettings, headerCtaUrl: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 font-mono"
                       />
@@ -4797,7 +4837,7 @@ export function NewsroomDashboard() {
                         type="color"
                         value={localSettings.primaryColor || '#E1262D'}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, primaryColor: e.target.value })
+                          updateLocalSettings({ ...localSettings, primaryColor: e.target.value })
                         }
                         className="w-full h-10 rounded cursor-pointer"
                       />
@@ -4808,7 +4848,7 @@ export function NewsroomDashboard() {
                         type="color"
                         value={localSettings.secondaryColor || '#0D47FF'}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, secondaryColor: e.target.value })
+                          updateLocalSettings({ ...localSettings, secondaryColor: e.target.value })
                         }
                         className="w-full h-10 rounded cursor-pointer"
                       />
@@ -4819,7 +4859,7 @@ export function NewsroomDashboard() {
                         type="color"
                         value={localSettings.footerBgColor || '#0B0F17'}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, footerBgColor: e.target.value })
+                          updateLocalSettings({ ...localSettings, footerBgColor: e.target.value })
                         }
                         className="w-full h-10 rounded cursor-pointer"
                       />
@@ -4832,7 +4872,7 @@ export function NewsroomDashboard() {
                       <select
                         value={localSettings.displayFont || 'Playfair Display'}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, displayFont: e.target.value })
+                          updateLocalSettings({ ...localSettings, displayFont: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                       >
@@ -4847,7 +4887,7 @@ export function NewsroomDashboard() {
                       <select
                         value={localSettings.bodyFont || 'Plus Jakarta Sans'}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, bodyFont: e.target.value })
+                          updateLocalSettings({ ...localSettings, bodyFont: e.target.value })
                         }
                         className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                       >
@@ -4865,7 +4905,7 @@ export function NewsroomDashboard() {
                       rows={2}
                       value={localSettings.footerBio || ''}
                       onChange={(e) =>
-                        setLocalSettings({ ...localSettings, footerBio: e.target.value })
+                        updateLocalSettings({ ...localSettings, footerBio: e.target.value })
                       }
                       className="w-full p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                     />
@@ -4877,7 +4917,7 @@ export function NewsroomDashboard() {
                       type="text"
                       value={localSettings.footerCopyright || ''}
                       onChange={(e) =>
-                        setLocalSettings({ ...localSettings, footerCopyright: e.target.value })
+                        updateLocalSettings({ ...localSettings, footerCopyright: e.target.value })
                       }
                       className="w-full min-h-[40px] p-2.5 rounded bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700"
                     />
@@ -4890,7 +4930,7 @@ export function NewsroomDashboard() {
                       <select
                         value={localSettings.headerVariant || 'classic'}
                         onChange={(e) =>
-                          setLocalSettings({
+                          updateLocalSettings({
                             ...localSettings,
                             headerVariant: e.target.value as 'classic' | 'centered' | 'compact',
                           })
@@ -4907,7 +4947,7 @@ export function NewsroomDashboard() {
                       <select
                         value={localSettings.defaultLanguage || 'en'}
                         onChange={(e) =>
-                          setLocalSettings({
+                          updateLocalSettings({
                             ...localSettings,
                             defaultLanguage: e.target.value as LanguageCode,
                           })
@@ -4932,7 +4972,7 @@ export function NewsroomDashboard() {
                         type="checkbox"
                         checked={localSettings.showBreakingBar !== false}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, showBreakingBar: e.target.checked })
+                          updateLocalSettings({ ...localSettings, showBreakingBar: e.target.checked })
                         }
                       />
                       <span>Show Breaking Bar</span>
@@ -4942,7 +4982,7 @@ export function NewsroomDashboard() {
                         type="checkbox"
                         checked={localSettings.showHeaderSearch !== false}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, showHeaderSearch: e.target.checked })
+                          updateLocalSettings({ ...localSettings, showHeaderSearch: e.target.checked })
                         }
                       />
                       <span>Show Header Search</span>
@@ -4952,7 +4992,7 @@ export function NewsroomDashboard() {
                         type="checkbox"
                         checked={localSettings.showFooterNewsletter !== false}
                         onChange={(e) =>
-                          setLocalSettings({
+                          updateLocalSettings({
                             ...localSettings,
                             showFooterNewsletter: e.target.checked,
                           })
@@ -4965,7 +5005,7 @@ export function NewsroomDashboard() {
                         type="checkbox"
                         checked={localSettings.enableComments}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, enableComments: e.target.checked })
+                          updateLocalSettings({ ...localSettings, enableComments: e.target.checked })
                         }
                       />
                       <span>Enable Comments</span>
@@ -4975,7 +5015,7 @@ export function NewsroomDashboard() {
                         type="checkbox"
                         checked={localSettings.enableAiGeo}
                         onChange={(e) =>
-                          setLocalSettings({ ...localSettings, enableAiGeo: e.target.checked })
+                          updateLocalSettings({ ...localSettings, enableAiGeo: e.target.checked })
                         }
                       />
                       <span>Enable AI &amp; GEO Schema</span>
@@ -5070,7 +5110,10 @@ export function NewsroomDashboard() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => void saveNavigationItems(localNav)}
+                        onClick={async () => {
+                          const ok = await saveNavigationItems(localNav);
+                          if (ok) isNavDirtyRef.current = false;
+                        }}
                         className="min-h-[38px] px-4 py-1.5 bg-[#0D47FF] text-white font-bold rounded cursor-pointer"
                       >
                         Save Menus
@@ -5097,11 +5140,12 @@ export function NewsroomDashboard() {
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                isNavDirtyRef.current = true;
                                 setLocalNav((prev) =>
                                   prev.map((n) => (n.id === item.id ? { ...n, visible: !n.visible } : n))
-                                )
-                              }
+                                );
+                              }}
                               className="p-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                             >
                               {item.visible ? (
@@ -5128,7 +5172,10 @@ export function NewsroomDashboard() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setLocalNav((prev) => prev.filter((n) => n.id !== item.id))}
+                              onClick={() => {
+                                isNavDirtyRef.current = true;
+                                setLocalNav((prev) => prev.filter((n) => n.id !== item.id));
+                              }}
                               className="p-1.5 rounded text-neutral-400 hover:text-[#E1262D] cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -7060,7 +7107,10 @@ export function NewsroomDashboard() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void saveRolePermissions(localMatrix)}
+                          onClick={async () => {
+                            const ok = await saveRolePermissions(localMatrix);
+                            if (ok) isMatrixDirtyRef.current = false;
+                          }}
                           className="min-h-[38px] px-4 py-1.5 bg-[#E1262D] text-white font-bold rounded cursor-pointer"
                         >
                           Save Role Permissions

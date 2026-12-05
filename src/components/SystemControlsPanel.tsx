@@ -286,6 +286,16 @@ export function SystemControlsPanel() {
             <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
               {diag?.revisionCount ?? 0} revisions · {diag?.auditLogCount ?? 0} audits
             </div>
+            {diag && (
+              <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                {diag.isServerless
+                  ? diag.kvConfigured
+                    ? 'KV Sync Active'
+                    : 'Temp Storage (Set KV_REST_API_URL)'
+                  : 'Disk Store'}
+                {diag.blobConfigured ? ' · Blob CDN' : ''}
+              </div>
+            )}
           </div>
           <div className="w-10 h-10 rounded-xl bg-[#7C3AED]/12 text-[#6D28D9] dark:text-violet-400 flex items-center justify-center shrink-0">
             <HardDrive className="w-4 h-4" />

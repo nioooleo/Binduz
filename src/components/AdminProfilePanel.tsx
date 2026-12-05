@@ -179,6 +179,7 @@ export function AdminProfilePanel() {
     revokeOtherSessions,
     changeStaffPassword,
     uploadMediaFile,
+    getLastUploadError,
     permissions,
     effectiveRole,
     adminUsername,
@@ -400,6 +401,11 @@ export function AdminProfilePanel() {
             setProfileBanner({ ok: false, msg: saved.error || 'Avatar uploaded but failed to link to profile.' });
           }
         }
+      } else {
+        setProfileBanner({
+          ok: false,
+          msg: getLastUploadError() || 'Could not upload avatar image. Please try again.',
+        });
       }
     } finally {
       setUploadingAvatar(false);

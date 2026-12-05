@@ -998,6 +998,9 @@ export interface SystemDiagnosticsSnapshot {
   auditLogCount: number;
   feedBreakdown: Array<{ source: string; count: number }>;
   serverTime: string;
+  kvConfigured?: boolean;
+  blobConfigured?: boolean;
+  isServerless?: boolean;
 }
 
 export interface RssFeedSource {
