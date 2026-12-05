@@ -589,6 +589,18 @@ async function prepareImageFileForUpload(
   return file;
 }
 
+async function fileToBase64Payload(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
+}
+
 export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -818,15 +830,63 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Helper to obtain authorization header from Admin Passcode token, Staff token, or Firebase ID token
-  const getAuthHeader = useCallback(async (): Promise<Record<string, string>> => {
-    const bearer = adminToken || staffToken;
-    if (bearer) return { Authorization: `Bearer ${bearer}` };
-    if (auth.currentUser) {
-      const idTok = await auth.currentUser.getIdToken();
-      return { Authorization: `Bearer ${idTok}` };
+  const getAuthHeader = useCallback(
+    async (forceRefresh = false): Promise<Record<string, string>> => {
+      const bearer = adminToken || staffToken;
+      if (bearer) {
+        return {
+          Authorization: `Bearer ${bearer}`,
+          'X-Requested-With': 'iconpostbd-cms',
+        };
+      }
+      if (auth.currentUser) {
+        const idTok = await auth.currentUser.getIdToken(forceRefresh);
+        return {
+          Authorization: `Bearer ${idTok}`,
+          'X-Requested-With': 'iconpostbd-cms',
+        };
+      }
+      return { 'X-Requested-With': 'iconpostbd-cms' };
+    },
+    [adminToken, staffToken]
+  );
+
+  const restoreSessionFromCookie = useCallback(async (): Promise<string | null> => {
+    try {
+      const resp = await fetch('/api/auth/session', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'X-Requested-With': 'iconpostbd-cms' },
+      });
+      const parsed = await safeReadJsonResponse<{
+        authenticated?: boolean;
+        mode?: 'admin' | 'staff';
+        token?: string | null;
+        username?: string;
+        role?: RoleName;
+        account?: StaffAccount;
+      }>(resp);
+      if (!parsed.ok || !parsed.isJson || !parsed.data?.authenticated || !parsed.data.token) {
+        return null;
+      }
+      if (parsed.data.mode === 'admin') {
+        setStaffToken(null);
+        setStaffProfile(null);
+        setAdminToken(parsed.data.token);
+        if (parsed.data.username) setAdminUsername(parsed.data.username);
+        setActualRole('Super Admin');
+      } else if (parsed.data.mode === 'staff') {
+        setAdminToken(null);
+        setAdminUsername(null);
+        setStaffToken(parsed.data.token);
+        if (parsed.data.account) setStaffProfile(parsed.data.account);
+        setActualRole(parsed.data.role || parsed.data.account?.role || 'Writer');
+      }
+      return parsed.data.token;
+    } catch {
+      return null;
     }
-    return {};
-  }, [adminToken, staffToken]);
+  }, []);
 
   const normalizeLoadedSections = useCallback((rawSections: HomepageSection[]): HomepageSection[] => {
     const deduped = new globalThis.Map<string, HomepageSection>();
@@ -1048,13 +1108,34 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const mutateServerCms = useCallback(
     async (action: string, payload: unknown) => {
-      const headers = await getAuthHeader();
+      let headers = await getAuthHeader();
+      if (!headers.Authorization) {
+        const cookieToken = await restoreSessionFromCookie();
+        if (cookieToken) {
+          headers = { Authorization: `Bearer ${cookieToken}`, 'X-Requested-With': 'iconpostbd-cms' };
+        }
+      }
       if (!headers.Authorization) return false;
-      const resp = await fetch('/api/cms/mutate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ action, payload }),
-      });
+      const sendMutate = async (hdrs: Record<string, string>) =>
+        fetch('/api/cms/mutate', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', ...hdrs },
+          body: JSON.stringify({ action, payload }),
+        });
+
+      let resp = await sendMutate(headers);
+      if (resp.status === 401) {
+        const cookieToken = await restoreSessionFromCookie();
+        if (cookieToken) {
+          headers = { Authorization: `Bearer ${cookieToken}`, 'X-Requested-With': 'iconpostbd-cms' };
+          resp = await sendMutate(headers);
+        } else if (auth.currentUser) {
+          headers = await getAuthHeader(true);
+          if (headers.Authorization) resp = await sendMutate(headers);
+        }
+      }
+
       const parsed = await safeReadJsonResponse<{ error?: string; store?: Record<string, unknown> }>(resp);
       if (!parsed.isJson) {
         throw new Error(`CMS backend endpoint unreachable on this domain (HTTP ${parsed.status}).`);
@@ -1065,7 +1146,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       if (parsed.data?.store) syncServerStoreIntoState(parsed.data.store);
       return true;
     },
-    [getAuthHeader, syncServerStoreIntoState]
+    [getAuthHeader, restoreSessionFromCookie, syncServerStoreIntoState]
   );
 
   // Live Theme CSS Variables & Dynamic Head Metadata / Favicon / Icon / Canonical Domain Sync
@@ -1229,7 +1310,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       touchEl.setAttribute('rel', 'apple-touch-icon');
       document.head.appendChild(touchEl);
     }
-    touchEl.setAttribute('href', touchHref === '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg' ? '/apple-touch-icon.png' : touchHref);
+    touchEl.setAttribute('href', touchHref);
 
     let canonEl = document.querySelector('link[rel="canonical"]');
     if (!canonEl) {
@@ -1362,6 +1443,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
+    void restoreSessionFromCookie();
+
     fetch('/api/cms/state')
       .then((r) => r.json())
       .then((data) => syncServerStoreIntoState(data))
@@ -1404,7 +1487,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [refreshLiveNews, syncServerStoreIntoState]);
+  }, [refreshLiveNews, syncServerStoreIntoState, restoreSessionFromCookie]);
 
   const refreshAdminAuthStatus = useCallback(async () => {
     try {
@@ -1586,9 +1669,9 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAdminState = useCallback(async () => {
     const headers = await getAuthHeader();
-    if (!headers.Authorization) return;
+    if (!headers.Authorization && !adminToken && !staffToken) return;
     try {
-      const resp = await fetch('/api/cms/admin-state', { headers });
+      const resp = await fetch('/api/cms/admin-state', { credentials: 'include', headers });
       if (resp.ok) {
         const store = await resp.json();
         syncServerStoreIntoState(store);
@@ -1596,13 +1679,13 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-  }, [getAuthHeader, syncServerStoreIntoState]);
+  }, [getAuthHeader, adminToken, staffToken, syncServerStoreIntoState]);
 
   const fetchSystemDiagnostics = useCallback(async (): Promise<SystemDiagnosticsSnapshot | null> => {
     const headers = await getAuthHeader();
     if (!headers.Authorization) return null;
     try {
-      const resp = await fetch('/api/system/diagnostics', { headers });
+      const resp = await fetch('/api/system/diagnostics', { credentials: 'include', headers });
       if (!resp.ok) return null;
       const diag = (await resp.json()) as SystemDiagnosticsSnapshot;
       setSystemDiagnostics(diag);
@@ -1621,6 +1704,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/system/action', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ action }),
         });
@@ -1659,7 +1743,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     const headers = await getAuthHeader();
     if (!headers.Authorization) return null;
     try {
-      const resp = await fetch('/api/system/api-config', { headers });
+      const resp = await fetch('/api/system/api-config', { credentials: 'include', headers });
       const parsed = await safeReadJsonResponse<ServerApiConfigSummary>(resp);
       if (!parsed.ok || !parsed.isJson || !parsed.data) return null;
       setApiConfigSummary(parsed.data);
@@ -1678,6 +1762,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/system/api-config', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(payload),
         });
@@ -1716,6 +1801,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/system/test-api-key', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ target }),
         });
@@ -1748,7 +1834,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     const headers = await getAuthHeader();
     if (!headers.Authorization) return null;
     try {
-      const resp = await fetch('/api/profile/me', { headers, cache: 'no-store' });
+      const resp = await fetch('/api/profile/me', { credentials: 'include', headers, cache: 'no-store' });
       const parsed = await safeReadJsonResponse<{
         profile?: AdminProfileData;
         session?: AccountSessionInfo;
@@ -2085,7 +2171,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/auth/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'iconpostbd-cms' },
           body: JSON.stringify({ identifier, secret }),
         });
         const parsed = await safeReadJsonResponse<{
@@ -2139,7 +2226,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/admin/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'iconpostbd-cms' },
           body: JSON.stringify({ passcode, ...(username ? { username } : {}) }),
         });
         const parsed = await safeReadJsonResponse<{
@@ -2176,7 +2264,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/admin/claim', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'iconpostbd-cms' },
           body: JSON.stringify({ passcode, ...(username ? { username } : {}) }),
         });
         const parsed = await safeReadJsonResponse<{
@@ -2220,7 +2309,8 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/staff/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'iconpostbd-cms' },
           body: JSON.stringify({ email, password }),
         });
         const parsed = await safeReadJsonResponse<{
@@ -2290,9 +2380,11 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/staff/change-password', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${staffToken}`,
+            'X-Requested-With': 'iconpostbd-cms',
           },
           body: JSON.stringify({ currentPassword, newPassword }),
         });
@@ -2315,16 +2407,28 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
 
   const updateMyProfile = useCallback(
     async (payload: Partial<AdminProfileData>) => {
-      const headers = await getAuthHeader();
+      let headers = await getAuthHeader();
       if (!headers.Authorization) {
         return { ok: false, error: 'Sign in required to update profile.' };
       }
       try {
-        const resp = await fetch('/api/profile/me', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify(payload),
-        });
+        const sendReq = (hdrs: Record<string, string>) =>
+          fetch('/api/profile/me', {
+            method: 'PUT',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', ...hdrs },
+            body: JSON.stringify(payload),
+          });
+        let resp = await sendReq(headers);
+        if (resp.status === 401) {
+          const cookieTok = await restoreSessionFromCookie();
+          if (cookieTok) {
+            resp = await sendReq({ Authorization: `Bearer ${cookieTok}`, 'X-Requested-With': 'iconpostbd-cms' });
+          } else if (auth.currentUser) {
+            headers = await getAuthHeader(true);
+            if (headers.Authorization) resp = await sendReq(headers);
+          }
+        }
         const parsed = await safeReadJsonResponse<{
           ok?: boolean;
           error?: string;
@@ -2347,7 +2451,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
       }
     },
-    [getAuthHeader, refreshAdminState, pushToast]
+    [getAuthHeader, restoreSessionFromCookie, refreshAdminState, pushToast]
   );
 
   const updateAdminCredentials = useCallback(
@@ -2365,6 +2469,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/admin/profile/credentials', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(payload),
         });
@@ -2407,6 +2512,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     try {
       const resp = await fetch('/api/admin/profile/reset-credentials', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...headers },
       });
       const parsed = await safeReadJsonResponse<{
@@ -2443,6 +2549,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     try {
       const resp = await fetch('/api/profile/sessions/revoke', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...headers },
       });
       const parsed = await safeReadJsonResponse<{
@@ -2494,6 +2601,11 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
     setApiConfigSummary(null);
     setSystemDiagnostics(null);
     setVisualEditMode(false);
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'iconpostbd-cms' },
+    }).catch(() => {});
     if (auth.currentUser) {
       await firebaseSignOut(auth);
     }
@@ -3002,7 +3114,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const headers = await getAuthHeader();
         if (headers.Authorization) {
-          const resp = await fetch('/api/cms/admin-state', { headers });
+          const resp = await fetch('/api/cms/admin-state', { credentials: 'include', headers });
           if (resp.ok) {
             const store = await resp.json();
             const list = (store.revisions?.[articleId] || []) as ArticleRevision[];
@@ -3117,7 +3229,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       const headers = await getAuthHeader();
       if (!headers.Authorization) return [];
       try {
-        const resp = await fetch('/api/cms/admin-state', { headers });
+        const resp = await fetch('/api/cms/admin-state', { credentials: 'include', headers });
         if (!resp.ok) return [];
         const store = await resp.json();
         return store.revisions?.[`page_${pageId}`] || [];
@@ -3249,16 +3361,19 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         },
         updatedBy: user?.uid || 'admin-desk',
       };
+      let serverSaved = false;
+      let serverErrorMsg = '';
       try {
-        await mutateServerCms('save_settings', merged);
-        hasServerSiteSettingsRef.current = true;
-        setSiteSettings(merged);
+        serverSaved = await mutateServerCms('save_settings', merged);
+        if (serverSaved) {
+          hasServerSiteSettingsRef.current = true;
+          setSiteSettings(merged);
+        }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to save site settings.';
-        pushToast('Save Settings Failed', msg);
-        return { ok: false, error: msg };
+        serverErrorMsg = err instanceof Error ? err.message : 'Unable to save site settings.';
       }
 
+      let firestoreSaved = false;
       if (user) {
         try {
           await setDoc(doc(db, 'settings', 'global'), {
@@ -3290,10 +3405,19 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
             updatedBy: user.uid,
             updatedAt: serverTimestamp(),
           });
+          firestoreSaved = true;
         } catch {
-          // persisted in server CMS store
+          // ignored if non-Firebase or non-super-admin
         }
       }
+
+      if (!serverSaved && !firestoreSaved) {
+        const msg = serverErrorMsg || 'Unable to save site settings.';
+        pushToast('Save Settings Failed', msg);
+        return { ok: false, error: msg };
+      }
+
+      setSiteSettings(merged);
       pushToast('Appearance & Settings Saved', 'Live site theme and settings updated.');
       return { ok: true };
     },
@@ -3404,6 +3528,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/ai/compose-assist', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(params),
         });
@@ -3440,6 +3565,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/ai/page-assist', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ prompt, pageTitle }),
         });
@@ -3487,6 +3613,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
       try {
         const resp = await fetch('/api/system/test-webhook', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ webhookUrl }),
         });
@@ -3566,19 +3693,23 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         pushToast('Staff Login Required', 'Authenticate to upload files to Media Library.');
         return null;
       }
-      const headers = await getAuthHeader();
-      if (!headers.Authorization) {
-        pushToast('Session Required', 'Active staff token required for binary uploads.');
-        return null;
+      let headers = await getAuthHeader();
+      if (!headers.Authorization && !adminToken && !staffToken) {
+        const cookieToken = await restoreSessionFromCookie();
+        if (cookieToken) {
+          headers = { Authorization: `Bearer ${cookieToken}`, 'X-Requested-With': 'iconpostbd-cms' };
+        }
       }
       const preparedFile = await prepareImageFileForUpload(file, meta);
       const safeName = preparedFile.name.replace(/[^\w.\-\s]/g, '').trim() || 'upload.bin';
       const declaredMime = preparedFile.type || file.type || 'application/octet-stream';
-      try {
-        const resp = await fetch('/api/cms/upload', {
+
+      const sendBinaryUpload = async (hdrs: Record<string, string>) =>
+        fetch('/api/cms/upload', {
           method: 'POST',
+          credentials: 'include',
           headers: {
-            ...headers,
+            ...hdrs,
             'Content-Type': declaredMime,
             'x-upload-mime': declaredMime,
             'x-upload-filename': safeName,
@@ -3588,17 +3719,70 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
           },
           body: preparedFile,
         });
+
+      const sendJsonBase64Upload = async (hdrs: Record<string, string>) => {
+        const fileBase64 = await fileToBase64Payload(preparedFile);
+        return fetch('/api/cms/upload', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            ...hdrs,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fileBase64,
+            fileName: safeName,
+            mimeType: declaredMime,
+            ...(meta?.title ? { title: meta.title.slice(0, 140) } : {}),
+            ...(meta?.altText ? { altText: meta.altText.slice(0, 200) } : {}),
+            ...(meta?.aspectRatio ? { aspectRatio: meta.aspectRatio } : {}),
+          }),
+        });
+      };
+
+      try {
+        let resp = await sendBinaryUpload(headers);
+
+        if (resp.status === 401) {
+          const cookieTok = await restoreSessionFromCookie();
+          if (cookieTok) {
+            headers = { Authorization: `Bearer ${cookieTok}`, 'X-Requested-With': 'iconpostbd-cms' };
+            resp = await sendBinaryUpload(headers);
+          } else if (auth.currentUser) {
+            headers = await getAuthHeader(true);
+            if (headers.Authorization) {
+              resp = await sendBinaryUpload(headers);
+            }
+          }
+        }
+
+        // Some serverless proxies/CDNs alter or drop raw binary streams; retry compact assets as JSON base64
+        if (
+          (resp.status === 400 || resp.status === 415 || resp.status >= 500) &&
+          preparedFile.size <= 3 * 1024 * 1024
+        ) {
+          const fallbackResp = await sendJsonBase64Upload(headers);
+          if (fallbackResp.ok || fallbackResp.status === 401 || fallbackResp.status === 403) {
+            resp = fallbackResp;
+          }
+        }
+
         const parsed = await safeReadJsonResponse<{
           error?: string;
           asset?: MediaAsset;
           store?: Record<string, unknown>;
         }>(resp);
+
         if (!parsed.ok) {
+          if (parsed.status === 401 && !auth.currentUser) {
+            setAdminToken(null);
+            setStaffToken(null);
+          }
           const fallbackMsg =
             parsed.status === 413
-              ? 'File exceeds live host upload limit (max ~4 MB for non-image binaries).'
+              ? 'File exceeds live host upload limit (max ~4 MB on serverless hosting).'
               : parsed.status === 401 || parsed.status === 403
-                ? 'Session expired or unauthorized. Please re-sign in to upload.'
+                ? 'Session expired or server signing secret rotated. Please sign in again via /deep/touch/mock.'
                 : `Upload failed (HTTP ${parsed.status}).`;
           pushToast('Upload Rejected', parsed.data?.error || fallbackMsg);
           return null;
@@ -3620,7 +3804,15 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
     },
-    [isStaffAuthenticated, getAuthHeader, syncServerStoreIntoState, pushToast]
+    [
+      isStaffAuthenticated,
+      adminToken,
+      staffToken,
+      getAuthHeader,
+      restoreSessionFromCookie,
+      syncServerStoreIntoState,
+      pushToast,
+    ]
   );
 
   const saveMediaAsset = useCallback(
@@ -3936,6 +4128,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         const headers = await getAuthHeader();
         const resp = await fetch('/api/cms/mutate', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ action: 'run_automation_rule', payload: { id: ruleId } }),
         });
@@ -4103,6 +4296,7 @@ export function NewspaperProvider({ children }: { children: React.ReactNode }) {
         try {
           const resp = await fetch('/api/comments', {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json', ...headers },
             body: JSON.stringify({
               articleId,

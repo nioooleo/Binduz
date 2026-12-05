@@ -789,7 +789,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'iconpostbd',
   tagline: 'Bangladesh & International Broadsheet',
   brandMarkText: 'i',
-  siteIconUrl: '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg',
+  siteIconUrl: '/assets/aistudio/IMG-20261205-WA0000_1__47b4e567.jpg',
   faviconUrl: '/favicon-48x48.png',
   primaryDomain: '',
   publicApiEnabled: true,

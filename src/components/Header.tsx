@@ -195,7 +195,7 @@ export function Header() {
             <img
               src={siteSettings.siteIconUrl}
               alt={siteSettings.siteName || 'Site Icon'}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-sm object-cover shrink-0 bg-neutral-100 dark:bg-neutral-800 group-hover:opacity-90 transition-opacity"
+              className="h-8 sm:h-9 w-auto max-w-[96px] rounded-sm object-contain shrink-0 bg-neutral-950/90 p-0.5 group-hover:opacity-90 transition-opacity"
             />
           ) : (
             <span

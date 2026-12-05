@@ -15,13 +15,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const firebaseConfig: { projectId?: string } = (() => {
-  try {
-    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as { projectId?: string }) : {};
-  } catch {
-    return {};
+  const candidates = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+  ];
+  for (const fp of candidates) {
+    try {
+      if (fs.existsSync(fp)) {
+        const raw = fs.readFileSync(fp, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return parsed as { projectId?: string };
+        }
+      }
+    } catch {
+      // try next path
+    }
   }
+  const envProjectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  return envProjectId ? { projectId: envProjectId } : {};
 })();
 
 function resolveWritableDataDir(): string {
@@ -59,6 +72,133 @@ interface ServerApiVault {
   updatedBy?: string;
 }
 
+// --- Optional Serverless Persistent KV & Blob Storage (Vercel KV / Upstash Redis / Vercel Blob) ---
+const KV_REST_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+const KV_REST_TOKEN = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const BLOB_TOKEN = (process.env.BLOB_READ_WRITE_TOKEN || '').trim();
+const KV_KEY_PREFIX = `iconpostbd:${firebaseConfig.projectId || 'cms'}:`;
+const KV_KEY_CMS = `${KV_KEY_PREFIX}cms_store`;
+const KV_KEY_ADMIN_SECRET = `${KV_KEY_PREFIX}admin_secret`;
+const KV_KEY_API_VAULT = `${KV_KEY_PREFIX}api_vault`;
+const KV_KEY_SESSION_SECRET = `${KV_KEY_PREFIX}session_secret`;
+
+function hasExternalKv(): boolean {
+  return Boolean(KV_REST_URL && KV_REST_TOKEN);
+}
+
+async function kvGetText(key: string): Promise<string | null> {
+  if (!hasExternalKv()) return null;
+  try {
+    const resp = await fetch(`${KV_REST_URL}/get/${encodeURIComponent(key)}`, {
+      headers: { Authorization: `Bearer ${KV_REST_TOKEN}` },
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as { result?: unknown };
+    return typeof json.result === 'string' ? json.result : null;
+  } catch {
+    return null;
+  }
+}
+
+async function kvSetText(key: string, value: string): Promise<boolean> {
+  if (!hasExternalKv()) return false;
+  try {
+    const resp = await fetch(`${KV_REST_URL}/set/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${KV_REST_TOKEN}`,
+        'Content-Type': 'text/plain; charset=utf-8',
+      },
+      body: value,
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function kvDeleteKey(key: string): Promise<void> {
+  if (!hasExternalKv()) return;
+  try {
+    await fetch(`${KV_REST_URL}/del/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${KV_REST_TOKEN}` },
+    });
+  } catch {
+    // ignore
+  }
+}
+
+const pendingKvWrites = new Set<Promise<unknown>>();
+function queueKvWrite(task: Promise<unknown>) {
+  pendingKvWrites.add(task);
+  task.finally(() => {
+    pendingKvWrites.delete(task);
+  });
+}
+
+async function flushPendingKvWrites(): Promise<void> {
+  if (pendingKvWrites.size === 0) return;
+  await Promise.allSettled(Array.from(pendingKvWrites));
+}
+
+let lastKvHydratedAt = 0;
+let activeHydrationPromise: Promise<void> | null = null;
+let kvCachedSessionSecret: string | null = null;
+
+async function ensureServerlessStoreHydrated(force = false): Promise<void> {
+  if (!hasExternalKv()) return;
+  const now = Date.now();
+  if (!force && now - lastKvHydratedAt < 2500) return;
+  if (activeHydrationPromise) {
+    await activeHydrationPromise;
+    return;
+  }
+  activeHydrationPromise = (async () => {
+    try {
+      const [cmsRaw, secretRaw, vaultRaw, sessRaw] = await Promise.all([
+        kvGetText(KV_KEY_CMS),
+        kvGetText(KV_KEY_ADMIN_SECRET),
+        kvGetText(KV_KEY_API_VAULT),
+        kvGetText(KV_KEY_SESSION_SECRET),
+      ]);
+      if (cmsRaw && cmsRaw.startsWith('{')) {
+        try {
+          fs.writeFileSync(CMS_STORE_FILE, cmsRaw, 'utf8');
+        } catch {
+          // ignore
+        }
+      }
+      if (secretRaw && secretRaw.startsWith('{')) {
+        try {
+          fs.writeFileSync(ADMIN_SECRET_FILE, secretRaw, { mode: 0o600, encoding: 'utf8' });
+        } catch {
+          // ignore
+        }
+      }
+      if (vaultRaw && vaultRaw.startsWith('{')) {
+        try {
+          fs.writeFileSync(API_VAULT_FILE, vaultRaw, { mode: 0o600, encoding: 'utf8' });
+        } catch {
+          // ignore
+        }
+      }
+      if (sessRaw && sessRaw.length >= 32) {
+        kvCachedSessionSecret = sessRaw.trim();
+        try {
+          fs.writeFileSync(path.resolve(DATA_DIR, '.iconpostbd-session-secret'), kvCachedSessionSecret, { mode: 0o600 });
+        } catch {
+          // ignore
+        }
+      }
+      lastKvHydratedAt = Date.now();
+    } finally {
+      activeHydrationPromise = null;
+    }
+  })();
+  await activeHydrationPromise;
+}
+
 function readApiVault(): ServerApiVault {
   try {
     if (!fs.existsSync(API_VAULT_FILE)) return {};
@@ -71,7 +211,11 @@ function readApiVault(): ServerApiVault {
 }
 
 function writeApiVault(vault: ServerApiVault): void {
-  fs.writeFileSync(API_VAULT_FILE, JSON.stringify(vault, null, 2), { mode: 0o600 });
+  const serialized = JSON.stringify(vault, null, 2);
+  fs.writeFileSync(API_VAULT_FILE, serialized, { mode: 0o600 });
+  if (hasExternalKv()) {
+    queueKvWrite(kvSetText(KV_KEY_API_VAULT, serialized));
+  }
 }
 
 function maskApiSecret(val: string): string {
@@ -143,6 +287,8 @@ function sanitizePlainText(raw: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+let fallbackInMemorySessionSecret: string | null = null;
+
 function resolveSessionSigningSecret(): string {
   const explicit = (process.env.ADMIN_SESSION_SECRET || '').trim();
   if (explicit) return explicit;
@@ -155,23 +301,57 @@ function resolveSessionSigningSecret(): string {
       )
       .digest('hex');
   }
+  if (kvCachedSessionSecret && kvCachedSessionSecret.length >= 32) {
+    return kvCachedSessionSecret;
+  }
   const secretFile = path.resolve(DATA_DIR, '.iconpostbd-session-secret');
   try {
     if (fs.existsSync(secretFile)) {
       const saved = fs.readFileSync(secretFile, 'utf8').trim();
-      if (saved.length >= 32) return saved;
+      if (saved.length >= 32) {
+        if (hasExternalKv() && !kvCachedSessionSecret) {
+          kvCachedSessionSecret = saved;
+          queueKvWrite(kvSetText(KV_KEY_SESSION_SECRET, saved));
+        }
+        return saved;
+      }
     }
-    const generated = crypto.randomBytes(32).toString('hex');
+    const generated = fallbackInMemorySessionSecret || crypto.randomBytes(32).toString('hex');
+    fallbackInMemorySessionSecret = generated;
     fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    if (hasExternalKv()) {
+      kvCachedSessionSecret = generated;
+      queueKvWrite(kvSetText(KV_KEY_SESSION_SECRET, generated));
+    }
     return generated;
   } catch {
-    return crypto.randomBytes(32).toString('hex');
+    if (!fallbackInMemorySessionSecret) {
+      fallbackInMemorySessionSecret = crypto.randomBytes(32).toString('hex');
+    }
+    return fallbackInMemorySessionSecret;
   }
 }
 
-const SESSION_SIGNING_SECRET = resolveSessionSigningSecret();
+app.use(async (req: Request, _res: Response, next: NextFunction) => {
+  if (
+    hasExternalKv() &&
+    (req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads/') ||
+      req.path === '/manifest.webmanifest' ||
+      req.path === '/manifest.json' ||
+      req.path === '/sitemap.xml' ||
+      req.path === '/news-sitemap.xml' ||
+      req.path === '/rss.xml' ||
+      req.path === '/llms.txt' ||
+      req.path === '/llms-full.txt' ||
+      req.path === '/ads.txt')
+  ) {
+    await ensureServerlessStoreHydrated();
+  }
+  next();
+});
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '6mb' }));
 
 // Strict MIME allowlist for safe newsroom uploads (blocks SVG, HTML, JS, executables)
 const UPLOAD_MIME_ALIASES: Record<string, string> = {
@@ -586,6 +766,103 @@ function verifyAdminCredentials(candidateUsername: string, candidatePasscode: st
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+const CMS_SESSION_COOKIE = 'iconpostbd_cms_session';
+
+function parseCookieHeader(req: Request): Record<string, string> {
+  const raw = req.headers.cookie;
+  if (!raw || typeof raw !== 'string') return {};
+  const out: Record<string, string> = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+function isRequestHttps(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').toLowerCase();
+  return req.secure || proto.includes('https');
+}
+
+function setCmsSessionCookie(res: Response, req: Request, token: string, ttlHours = 8): void {
+  const safeHours = Math.min(72, Math.max(1, Math.round(Number(ttlHours) || 8)));
+  const maxAgeMs = safeHours * 60 * 60 * 1000;
+  const https = isRequestHttps(req);
+  res.cookie(CMS_SESSION_COOKIE, token, {
+    httpOnly: true,
+    secure: https,
+    sameSite: https ? 'none' : 'lax',
+    ...(https ? { partitioned: true } : {}),
+    path: '/',
+    maxAge: maxAgeMs,
+  });
+}
+
+function clearCmsSessionCookie(res: Response, req: Request): void {
+  const https = isRequestHttps(req);
+  res.clearCookie(CMS_SESSION_COOKIE, {
+    httpOnly: true,
+    secure: https,
+    sameSite: https ? 'none' : 'lax',
+    ...(https ? { partitioned: true } : {}),
+    path: '/',
+  });
+}
+
+function passesCookieCsrfCheck(req: Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
+  if (String(req.headers['x-requested-with'] || '').trim() === 'iconpostbd-cms') return true;
+  const origin = String(req.headers.origin || '').trim();
+  const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  if (origin && forwardedHost) {
+    try {
+      const u = new URL(origin);
+      return u.host.toLowerCase() === forwardedHost;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function extractRawSessionToken(req: Request, prefix: 'adm.' | 'stf.'): string | null {
+  const header = req.headers.authorization;
+  if (header && header.startsWith(`Bearer ${prefix}`)) {
+    return header.slice(7).trim();
+  }
+  const cookies = parseCookieHeader(req);
+  const cookieTok = cookies[CMS_SESSION_COOKIE];
+  if (cookieTok && cookieTok.startsWith(prefix) && passesCookieCsrfCheck(req)) {
+    return cookieTok.trim();
+  }
+  return null;
+}
+
+function getCandidateSessionTokens(req: Request, prefix: 'adm.' | 'stf.'): string[] {
+  const candidates: string[] = [];
+  const header = req.headers.authorization;
+  if (header && header.startsWith(`Bearer ${prefix}`)) {
+    const tok = header.slice(7).trim();
+    if (tok) candidates.push(tok);
+  }
+  const cookies = parseCookieHeader(req);
+  const cookieTok = cookies[CMS_SESSION_COOKIE];
+  if (cookieTok && cookieTok.startsWith(prefix) && passesCookieCsrfCheck(req)) {
+    const trimmed = cookieTok.trim();
+    if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed);
+  }
+  return candidates;
+}
+
 function issueAdminBearerToken(
   subject: string,
   ttlHours = 8,
@@ -598,7 +875,7 @@ function issueAdminBearerToken(
     'utf8'
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', resolveSessionSigningSecret())
     .update(payloadB64)
     .digest('base64url');
   return { token: `adm.${payloadB64}.${sig}`, expiresAt };
@@ -628,7 +905,7 @@ function issueStaffBearerToken(
     'utf8'
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', resolveSessionSigningSecret())
     .update(payloadB64)
     .digest('base64url');
   return { token: `stf.${payloadB64}.${sig}`, expiresAt };
@@ -638,67 +915,69 @@ function verifyAdminBearerToken(
   req: Request,
   minCredentialVersion = 1
 ): { sub: string; role: string; exp: number; ver: number } | null {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer adm.')) return null;
-  const rawToken = header.slice(7).trim();
-  const parts = rawToken.split('.');
-  if (parts.length !== 3 || parts[0] !== 'adm') return null;
-  const [, payloadB64, sigB64] = parts;
-  try {
-    const expectedSig = crypto
-      .createHmac('sha256', SESSION_SIGNING_SECRET)
-      .update(payloadB64)
-      .digest();
-    const actualSig = Buffer.from(sigB64, 'base64url');
-    if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
-      return null;
+  const candidates = getCandidateSessionTokens(req, 'adm.');
+  for (const rawToken of candidates) {
+    const parts = rawToken.split('.');
+    if (parts.length !== 3 || parts[0] !== 'adm') continue;
+    const [, payloadB64, sigB64] = parts;
+    try {
+      const expectedSig = crypto
+        .createHmac('sha256', resolveSessionSigningSecret())
+        .update(payloadB64)
+        .digest();
+      const actualSig = Buffer.from(sigB64, 'base64url');
+      if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
+        continue;
+      }
+      const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+      if (!payload.exp || payload.exp <= Date.now()) continue;
+      const ver = typeof payload.ver === 'number' ? payload.ver : 1;
+      if (ver < minCredentialVersion) continue;
+      return {
+        sub: String(payload.sub || 'admin'),
+        role: String(payload.role || 'Super Admin'),
+        exp: Number(payload.exp),
+        ver,
+      };
+    } catch {
+      continue;
     }
-    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (!payload.exp || payload.exp <= Date.now()) return null;
-    const ver = typeof payload.ver === 'number' ? payload.ver : 1;
-    if (ver < minCredentialVersion) return null;
-    return {
-      sub: String(payload.sub || 'admin'),
-      role: String(payload.role || 'Super Admin'),
-      exp: Number(payload.exp),
-      ver,
-    };
-  } catch {
-    return null;
   }
+  return null;
 }
 
 function verifyStaffBearerToken(
   req: Request
 ): { sub: string; email: string; name: string; role: string; exp: number; ver: number } | null {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer stf.')) return null;
-  const rawToken = header.slice(7).trim();
-  const parts = rawToken.split('.');
-  if (parts.length !== 3 || parts[0] !== 'stf') return null;
-  const [, payloadB64, sigB64] = parts;
-  try {
-    const expectedSig = crypto
-      .createHmac('sha256', SESSION_SIGNING_SECRET)
-      .update(payloadB64)
-      .digest();
-    const actualSig = Buffer.from(sigB64, 'base64url');
-    if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
-      return null;
+  const candidates = getCandidateSessionTokens(req, 'stf.');
+  for (const rawToken of candidates) {
+    const parts = rawToken.split('.');
+    if (parts.length !== 3 || parts[0] !== 'stf') continue;
+    const [, payloadB64, sigB64] = parts;
+    try {
+      const expectedSig = crypto
+        .createHmac('sha256', resolveSessionSigningSecret())
+        .update(payloadB64)
+        .digest();
+      const actualSig = Buffer.from(sigB64, 'base64url');
+      if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
+        continue;
+      }
+      const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+      if (!payload.exp || payload.exp <= Date.now()) continue;
+      return {
+        sub: String(payload.sub || ''),
+        email: String(payload.email || ''),
+        name: String(payload.name || 'Newsroom Staff'),
+        role: String(payload.role || 'Registered User'),
+        exp: Number(payload.exp),
+        ver: typeof payload.ver === 'number' ? payload.ver : 1,
+      };
+    } catch {
+      continue;
     }
-    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (!payload.exp || payload.exp <= Date.now()) return null;
-    return {
-      sub: String(payload.sub || ''),
-      email: String(payload.email || ''),
-      name: String(payload.name || 'Newsroom Staff'),
-      role: String(payload.role || 'Registered User'),
-      exp: Number(payload.exp),
-      ver: typeof payload.ver === 'number' ? payload.ver : 1,
-    };
-  } catch {
-    return null;
   }
+  return null;
 }
 
 // --- Cryptographic Firebase ID token verification via Google public x509 certs ---
@@ -1872,7 +2151,11 @@ function readCmsStore(): ServerCmsStore {
 }
 
 function writeCmsStore(store: ServerCmsStore): void {
-  fs.writeFileSync(CMS_STORE_FILE, JSON.stringify(store, null, 2), 'utf8');
+  const serialized = JSON.stringify(store, null, 2);
+  fs.writeFileSync(CMS_STORE_FILE, serialized, 'utf8');
+  if (hasExternalKv()) {
+    queueKvWrite(kvSetText(KV_KEY_CMS, serialized));
+  }
 }
 
 // --- SSRF-Hardened Live RSS & Weather Telemetry ---
@@ -3592,7 +3875,7 @@ app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
   const name = String(ss.siteName || 'iconpostbd').trim() || 'iconpostbd';
   const customIcon =
     sanitizeClientMediaUrl(ss.siteIconUrl || '') ||
-    '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
+    '/assets/aistudio/IMG-20261205-WA0000_1__47b4e567.jpg';
   const icons = [
     ...(customIcon
       ? [
@@ -3711,10 +3994,16 @@ app.get('/api/admin/auth-status', (_req, res) => {
     : envConfigured
       ? getEnvUsername().length > 0
       : Boolean(stored?.username);
-  res.json({ envConfigured, claimed, usernameRequired });
+  res.json({
+    envConfigured,
+    claimed,
+    usernameRequired,
+    kvConfigured: hasExternalKv(),
+    blobConfigured: Boolean(BLOB_TOKEN),
+  });
 });
 
-app.post('/api/admin/claim', (req, res) => {
+app.post('/api/admin/claim', async (req, res) => {
   if (checkLoginLockout(req, res)) return;
   if (getEnvPasscode().length > 0) {
     res.status(403).json({ error: 'Admin credentials are managed by server environment Secrets.' });
@@ -3747,7 +4036,11 @@ app.post('/api/admin/claim', (req, res) => {
     hash,
     claimedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(ADMIN_SECRET_FILE, JSON.stringify(storedPayload, null, 2), { mode: 0o600, encoding: 'utf8' });
+  const storedJson = JSON.stringify(storedPayload, null, 2);
+  fs.writeFileSync(ADMIN_SECRET_FILE, storedJson, { mode: 0o600, encoding: 'utf8' });
+  if (hasExternalKv()) {
+    queueKvWrite(kvSetText(KV_KEY_ADMIN_SECRET, storedJson));
+  }
 
   clearLoginFailures(req);
   const subject = cleanUser || 'admin-passcode';
@@ -3776,6 +4069,8 @@ app.post('/api/admin/claim', (req, res) => {
     store.adminProfile.sessionTtlHours,
     store.adminProfile.credentialVersion
   );
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   res.json({
     token: session.token,
     expiresAt: session.expiresAt,
@@ -3784,7 +4079,7 @@ app.post('/api/admin/claim', (req, res) => {
   });
 });
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   if (checkLoginLockout(req, res)) return;
   const { username, passcode } = req.body ?? {};
   const cleanUser = typeof username === 'string' ? username.trim() : '';
@@ -3848,6 +4143,8 @@ app.post('/api/admin/login', (req, res) => {
     store.adminProfile.sessionTtlHours,
     store.adminProfile.credentialVersion
   );
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   res.json({
     token: session.token,
     expiresAt: session.expiresAt,
@@ -3857,7 +4154,7 @@ app.post('/api/admin/login', (req, res) => {
 });
 
 // --- Permission-Based Staff Credential Auth Endpoints ---
-app.post('/api/staff/login', (req, res) => {
+app.post('/api/staff/login', async (req, res) => {
   if (checkLoginLockout(req, res)) return;
   const { email, password } = req.body ?? {};
   const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -3925,6 +4222,8 @@ app.post('/api/staff/login', (req, res) => {
     store.adminProfile.sessionTtlHours
   );
 
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   res.json({
     token: session.token,
     expiresAt: session.expiresAt,
@@ -3934,7 +4233,7 @@ app.post('/api/staff/login', (req, res) => {
 });
 
 // --- Unified Role-Based Login (Super Admin OR Staff Email) ---
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   if (checkLoginLockout(req, res)) return;
   const { identifier, secret } = req.body ?? {};
   const cleanId = typeof identifier === 'string' ? identifier.trim() : '';
@@ -4008,6 +4307,8 @@ app.post('/api/auth/login', (req, res) => {
       store.adminProfile.sessionTtlHours
     );
 
+    setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+    await flushPendingKvWrites();
     res.json({
       mode: 'staff',
       token: session.token,
@@ -4061,6 +4362,8 @@ app.post('/api/auth/login', (req, res) => {
     store.adminProfile.sessionTtlHours,
     store.adminProfile.credentialVersion
   );
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   res.json({
     mode: 'admin',
     token: session.token,
@@ -4069,6 +4372,49 @@ app.post('/api/auth/login', (req, res) => {
     username: subject,
     permissions: resolvePermissionsForRole(store, 'Super Admin'),
   });
+});
+
+app.get('/api/auth/session', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  const store = readCmsStore();
+  const minAdminVer = store.adminProfile?.credentialVersion ?? 1;
+  const adminSess = verifyAdminBearerToken(req, minAdminVer);
+  if (adminSess) {
+    const rawCookieOrBearer = extractRawSessionToken(req, 'adm.');
+    res.json({
+      authenticated: true,
+      mode: 'admin',
+      token: rawCookieOrBearer,
+      expiresAt: adminSess.exp,
+      username: adminSess.sub,
+      role: 'Super Admin',
+    });
+    return;
+  }
+  const staffSess = verifyStaffBearerToken(req);
+  if (staffSess) {
+    const account = store.staffAccounts.find(
+      (a) => a.id === staffSess.sub && a.status === 'active'
+    );
+    if (account && (staffSess.ver ?? 1) >= (account.credentialVersion ?? 1)) {
+      const rawCookieOrBearer = extractRawSessionToken(req, 'stf.');
+      res.json({
+        authenticated: true,
+        mode: 'staff',
+        token: rawCookieOrBearer,
+        expiresAt: staffSess.exp,
+        account: sanitizeStaffAccount(account),
+        role: account.role,
+      });
+      return;
+    }
+  }
+  res.json({ authenticated: false });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  clearCmsSessionCookie(res, req);
+  res.json({ ok: true });
 });
 
 app.get('/api/staff/session', async (req, res) => {
@@ -4087,7 +4433,7 @@ app.get('/api/staff/session', async (req, res) => {
   });
 });
 
-app.post('/api/staff/change-password', (req, res) => {
+app.post('/api/staff/change-password', async (req, res) => {
   if (checkLoginLockout(req, res)) return;
   const staffSess = verifyStaffBearerToken(req);
   if (!staffSess) {
@@ -4162,6 +4508,8 @@ app.post('/api/staff/change-password', (req, res) => {
     },
     store.adminProfile.sessionTtlHours
   );
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
 });
 
@@ -4400,6 +4748,7 @@ app.put('/api/profile/me', async (req, res) => {
     });
     store.auditLogs = store.auditLogs.slice(0, 150);
     writeCmsStore(store);
+    await flushPendingKvWrites();
 
     const payload = await buildAccountProfilePayload(req, store, actor);
     res.json({ ok: true, ...payload, account: sanitizeStaffAccount(store.staffAccounts[staffIdx]) });
@@ -4447,6 +4796,7 @@ app.put('/api/profile/me', async (req, res) => {
   });
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
+  await flushPendingKvWrites();
 
   const payload = await buildAccountProfilePayload(req, store, actor);
   res.json({ ok: true, ...payload });
@@ -4541,7 +4891,11 @@ app.post('/api/admin/profile/credentials', async (req, res) => {
     updatedAt: nowIso,
     rotatedFromProfile: true,
   };
-  fs.writeFileSync(ADMIN_SECRET_FILE, JSON.stringify(updatedSecret, null, 2), { mode: 0o600, encoding: 'utf8' });
+  const updatedSecretJson = JSON.stringify(updatedSecret, null, 2);
+  fs.writeFileSync(ADMIN_SECRET_FILE, updatedSecretJson, { mode: 0o600, encoding: 'utf8' });
+  if (hasExternalKv()) {
+    queueKvWrite(kvSetText(KV_KEY_ADMIN_SECRET, updatedSecretJson));
+  }
 
   const shouldBumpVersion = revokeOtherSessions !== false;
   const nextVer = shouldBumpVersion
@@ -4569,6 +4923,8 @@ app.post('/api/admin/profile/credentials', async (req, res) => {
   writeCmsStore(store);
 
   const session = issueAdminBearerToken(targetUsername, store.adminProfile.sessionTtlHours, nextVer);
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   const payload = await buildAccountProfilePayload(req, store, actor);
 
   res.json({
@@ -4599,6 +4955,9 @@ app.post('/api/admin/profile/reset-credentials', async (req, res) => {
     if (fs.existsSync(ADMIN_SECRET_FILE)) {
       fs.unlinkSync(ADMIN_SECRET_FILE);
     }
+    if (hasExternalKv()) {
+      queueKvWrite(kvDeleteKey(KV_KEY_ADMIN_SECRET));
+    }
   } catch {
     // ignore unlink race
   }
@@ -4628,6 +4987,8 @@ app.post('/api/admin/profile/reset-credentials', async (req, res) => {
   writeCmsStore(store);
 
   const session = issueAdminBearerToken(envUser, store.adminProfile.sessionTtlHours, nextVer);
+  setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+  await flushPendingKvWrites();
   const payload = await buildAccountProfilePayload(req, store, actor);
   res.json({
     ok: true,
@@ -4686,6 +5047,8 @@ app.post('/api/profile/sessions/revoke', async (req, res) => {
       },
       store.adminProfile.sessionTtlHours
     );
+    setCmsSessionCookie(res, req, session.token, store.adminProfile.sessionTtlHours);
+    await flushPendingKvWrites();
     const payload = await buildAccountProfilePayload(req, store, actor);
     res.json({ ok: true, mode: 'staff', token: session.token, expiresAt: session.expiresAt, ...payload });
     return;
@@ -4720,6 +5083,10 @@ app.post('/api/profile/sessions/revoke', async (req, res) => {
   const refreshed = adminSess
     ? issueAdminBearerToken(subject, store.adminProfile.sessionTtlHours, nextVer)
     : null;
+  if (refreshed) {
+    setCmsSessionCookie(res, req, refreshed.token, store.adminProfile.sessionTtlHours);
+  }
+  await flushPendingKvWrites();
   const payload = await buildAccountProfilePayload(req, store, actor);
   res.json({
     ok: true,
@@ -5840,10 +6207,26 @@ app.get('/api/cms/state', (_req, res) => {
   });
 });
 
-// Binary Media Upload Endpoint (Images, Videos, PDFs, Audio up to 25MB)
+// Binary & JSON Base64 Media Upload Endpoint (Images, Videos, PDFs, Audio up to 25MB)
+const rawUploadMiddleware = express.raw({ type: '*/*', limit: '26mb' });
+
 app.post(
   '/api/cms/upload',
-  express.raw({ type: '*/*', limit: '26mb' }),
+  (req: Request, res: Response, next: NextFunction) => {
+    const ct = String(req.headers['content-type'] || '').toLowerCase();
+    // Skip express.raw if express.json or serverless runtime already parsed req.body
+    if (
+      Buffer.isBuffer(req.body) ||
+      req.body instanceof Uint8Array ||
+      typeof req.body === 'string' ||
+      (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) ||
+      ct.includes('application/json')
+    ) {
+      next();
+      return;
+    }
+    rawUploadMiddleware(req, res, next);
+  },
   async (req: Request, res: Response) => {
     const actor = await verifyAnyAuthorizedStaff(req);
     if (!actor || !actor.permissions.canAccessNewsroom) {
@@ -5857,25 +6240,57 @@ app.post(
       return;
     }
 
-    const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    let jsonBody: Record<string, unknown> | null = null;
+    let bodyBuf: Buffer = Buffer.alloc(0);
+
+    if (Buffer.isBuffer(req.body)) {
+      bodyBuf = req.body;
+    } else if (req.body instanceof Uint8Array) {
+      bodyBuf = Buffer.from(req.body);
+    } else if (typeof req.body === 'string' && req.body.length > 0) {
+      if (req.body.trim().startsWith('{')) {
+        try {
+          jsonBody = JSON.parse(req.body) as Record<string, unknown>;
+        } catch {
+          bodyBuf = Buffer.from(req.body, 'binary');
+        }
+      } else {
+        bodyBuf = Buffer.from(req.body, 'binary');
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      jsonBody = req.body as Record<string, unknown>;
+    }
+
+    if (jsonBody && typeof jsonBody.fileBase64 === 'string' && jsonBody.fileBase64.trim()) {
+      const cleanedB64 = jsonBody.fileBase64.replace(/^data:[^;]+;base64,/, '').trim();
+      bodyBuf = Buffer.from(cleanedB64, 'base64');
+    }
+
     if (bodyBuf.length === 0 || bodyBuf.length > 25 * 1024 * 1024) {
       res.status(400).json({ error: 'File must be between 1 byte and 25 MB.' });
       return;
     }
 
-    const rawOriginalName = String(req.headers['x-upload-filename'] || 'upload.bin')
+    const rawOriginalName = String(
+      (jsonBody?.fileName as string | undefined) || req.headers['x-upload-filename'] || 'upload.bin'
+    )
       .replace(/[^\w.\-\s]/g, '')
       .trim()
       .slice(0, 96);
     const filenameExt = path.extname(rawOriginalName).slice(1).toLowerCase();
     const headerMime = normalizeUploadMime(
-      String(req.headers['x-upload-mime'] || req.headers['content-type'] || '')
+      String(
+        (jsonBody?.mimeType as string | undefined) ||
+          req.headers['x-upload-mime'] ||
+          req.headers['content-type'] ||
+          ''
+      )
     );
     const sniffedMime = detectMimeFromBuffer(bodyBuf);
     const extMime = EXT_TO_MIME[filenameExt] || '';
 
     let resolvedMime = headerMime;
-    if (!resolvedMime || resolvedMime === 'application/octet-stream' || !UPLOAD_MIME_ALLOWLIST[resolvedMime]) {
+    if (!resolvedMime || resolvedMime === 'application/octet-stream' || resolvedMime === 'application/json' || !UPLOAD_MIME_ALLOWLIST[resolvedMime]) {
       if (extMime && UPLOAD_MIME_ALLOWLIST[extMime]) {
         resolvedMime = extMime;
       } else if (sniffedMime && UPLOAD_MIME_ALLOWLIST[sniffedMime]) {
@@ -5908,15 +6323,15 @@ app.post(
       }
     }
 
-    const titleHeader = String(req.headers['x-upload-title'] || '')
+    const titleHeader = String((jsonBody?.title as string | undefined) || req.headers['x-upload-title'] || '')
       .replace(/[\u0000-\u001F\u007F]/g, '')
       .trim()
       .slice(0, 140);
-    const altHeader = String(req.headers['x-upload-alt'] || '')
+    const altHeader = String((jsonBody?.altText as string | undefined) || req.headers['x-upload-alt'] || '')
       .replace(/[\u0000-\u001F\u007F]/g, '')
       .trim()
       .slice(0, 200);
-    const ratioRaw = String(req.headers['x-upload-ratio'] || '16:9');
+    const ratioRaw = String((jsonBody?.aspectRatio as string | undefined) || req.headers['x-upload-ratio'] || '16:9');
     const aspectRatio = ['16:9', '4:3', '1:1', '3:4'].includes(ratioRaw) ? ratioRaw : '16:9';
 
     const storedFilename = `upl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${spec.ext}`;
@@ -5928,10 +6343,34 @@ app.post(
 
     fs.writeFileSync(destPath, bodyBuf);
 
+    // Optional Vercel Blob CDN upload when BLOB_READ_WRITE_TOKEN is configured
+    let publicAssetUrl = `/uploads/${storedFilename}`;
+    if (BLOB_TOKEN) {
+      try {
+        const blobResp = await fetch(`https://blob.vercel-storage.com/iconpostbd/${storedFilename}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${BLOB_TOKEN}`,
+            'x-content-type': resolvedMime,
+            'x-add-random-suffix': '1',
+          },
+          body: new Uint8Array(bodyBuf),
+        });
+        if (blobResp.ok) {
+          const blobJson = (await blobResp.json()) as { url?: string };
+          if (blobJson.url && /^https:\/\//i.test(blobJson.url)) {
+            publicAssetUrl = blobJson.url;
+          }
+        }
+      } catch {
+        // Fallback cleanly to local/KV mediaBlobs route
+      }
+    }
+
     const store = readCmsStore();
     const nowIso = new Date().toISOString();
-    // Persist compact media assets (<= 750 KB: logos, favicons, avatars, compressed photos) in store.mediaBlobs for serverless persistence
-    if (bodyBuf.length <= 750 * 1024) {
+    // Persist compact media assets (<= 1.5 MB: logos, favicons, avatars, compressed photos) in store.mediaBlobs for serverless persistence
+    if (bodyBuf.length <= 1.5 * 1024 * 1024 && publicAssetUrl.startsWith('/uploads/')) {
       const blobs = store.mediaBlobs && typeof store.mediaBlobs === 'object' ? { ...store.mediaBlobs } : {};
       blobs[storedFilename] = {
         mime: resolvedMime,
@@ -5941,14 +6380,14 @@ app.post(
       const entries = Object.entries(blobs).sort((a, b) =>
         String(b[1]?.updatedAt || '').localeCompare(String(a[1]?.updatedAt || ''))
       );
-      store.mediaBlobs = Object.fromEntries(entries.slice(0, 40));
+      store.mediaBlobs = Object.fromEntries(entries.slice(0, 30));
     }
 
     const fallbackTitle =
       rawOriginalName.replace(/\.[^.]+$/, '') || `${spec.mediaType.toUpperCase()} Upload`;
     const asset = {
       id: `media-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-      url: `/uploads/${storedFilename}`,
+      url: publicAssetUrl,
       mediaType: spec.mediaType,
       fileName: rawOriginalName || storedFilename,
       mimeType: resolvedMime,
@@ -5974,6 +6413,7 @@ app.post(
     });
     store.auditLogs = store.auditLogs.slice(0, 150);
     writeCmsStore(store);
+    await flushPendingKvWrites();
 
     res.json({
       ok: true,
@@ -7019,6 +7459,7 @@ app.post('/api/cms/mutate', async (req, res) => {
   store.auditLogs = store.auditLogs.slice(0, 150);
 
   writeCmsStore(store);
+  await flushPendingKvWrites();
   res.json({ ok: true, store: buildSanitizedAdminResponse(store, actor) });
 });
 
@@ -7160,6 +7601,7 @@ app.post('/api/system/action', async (req, res) => {
   });
   store.auditLogs = store.auditLogs.slice(0, 150);
   writeCmsStore(store);
+  await flushPendingKvWrites();
 
   res.json({
     ok: true,
@@ -7327,6 +7769,7 @@ app.post('/api/system/api-config', async (req, res) => {
   }
 
   writeCmsStore(store);
+  await flushPendingKvWrites();
   res.json({
     ok: true,
     config: buildApiConfigSummary(store),

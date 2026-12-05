@@ -4632,12 +4632,12 @@ export function NewsroomDashboard() {
                           Site Brand Icon / Logo
                         </label>
                         <div className="flex items-center gap-2">
-                          <div className="w-10 h-10 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 flex items-center justify-center overflow-hidden shrink-0">
+                          <div className="w-12 h-10 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-950 flex items-center justify-center overflow-hidden shrink-0">
                             {localSettings.siteIconUrl ? (
                               <img
                                 src={localSettings.siteIconUrl}
                                 alt="Site Icon preview"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-contain p-0.5"
                               />
                             ) : (
                               <span
@@ -4654,7 +4654,7 @@ export function NewsroomDashboard() {
                             onChange={(e) =>
                               setLocalSettings({ ...localSettings, siteIconUrl: e.target.value })
                             }
-                            placeholder="/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg or https://..."
+                            placeholder="/assets/aistudio/IMG-20261205-WA0000_1__47b4e567.jpg or https://..."
                             className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
                           />
                         </div>
@@ -4675,7 +4675,7 @@ export function NewsroomDashboard() {
                             <button
                               type="button"
                               onClick={() => {
-                                const defaultLogo = '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
+                                const defaultLogo = '/assets/aistudio/IMG-20261205-WA0000_1__47b4e567.jpg';
                                 const next = { ...localSettings, siteIconUrl: defaultLogo };
                                 setLocalSettings(next);
                                 void saveSiteSettings(next);
@@ -4697,8 +4697,7 @@ export function NewsroomDashboard() {
                             <img
                               src={
                                 localSettings.faviconUrl ||
-                                localSettings.siteIconUrl ||
-                                '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg'
+                                '/assets/aistudio/WhatsApp_Image_2026-12-03_at_6.50.36_PM__1__8510fbb0.jpeg'
                               }
                               alt="Favicon preview"
                               className="w-6 h-6 object-contain"
@@ -4710,7 +4709,7 @@ export function NewsroomDashboard() {
                             onChange={(e) =>
                               setLocalSettings({ ...localSettings, faviconUrl: e.target.value })
                             }
-                            placeholder="/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg or /uploads/..."
+                            placeholder="/favicon-48x48.png or /uploads/..."
                             className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-[11px]"
                           />
                         </div>
@@ -4731,7 +4730,7 @@ export function NewsroomDashboard() {
                             <button
                               type="button"
                               onClick={() => {
-                                const defaultFavicon = '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg';
+                                const defaultFavicon = '/assets/aistudio/WhatsApp_Image_2026-12-03_at_6.50.36_PM__1__8510fbb0.jpeg';
                                 const next = { ...localSettings, faviconUrl: defaultFavicon };
                                 setLocalSettings(next);
                                 void saveSiteSettings(next);
@@ -4751,8 +4750,7 @@ export function NewsroomDashboard() {
                         <img
                           src={
                             localSettings.faviconUrl ||
-                            localSettings.siteIconUrl ||
-                            '/assets/aistudio/IMG-20261203-WA0008_d085417d.jpg'
+                            '/assets/aistudio/WhatsApp_Image_2026-12-03_at_6.50.36_PM__1__8510fbb0.jpeg'
                           }
                           alt=""
                           className="w-3.5 h-3.5 object-contain shrink-0"
@@ -4999,7 +4997,7 @@ export function NewsroomDashboard() {
                           <img
                             src={localSettings.siteIconUrl}
                             alt="Brand Icon"
-                            className="w-7 h-7 rounded object-cover shrink-0"
+                            className="h-7 w-auto max-w-[84px] rounded object-contain bg-neutral-950 p-0.5 shrink-0"
                           />
                         ) : (
                           <span

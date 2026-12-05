@@ -163,7 +163,7 @@ export function Footer() {
               <img
                 src={siteSettings.siteIconUrl}
                 alt={siteSettings.siteName || 'iconpostbd'}
-                className="w-10 h-10 rounded-sm object-cover shrink-0 bg-white/10 group-hover:opacity-90 transition-opacity"
+                className="h-11 w-auto max-w-[110px] rounded-sm object-contain shrink-0 bg-black/80 p-0.5 group-hover:opacity-90 transition-opacity"
               />
             ) : (
               <span
